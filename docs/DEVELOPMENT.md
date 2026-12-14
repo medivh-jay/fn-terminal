@@ -56,7 +56,7 @@ Web 服务是认证信任链的一部分：攻破它仍可能滥用辅助服务�
 
 ## 配置
 
-示例见 [configs/config.example.json](../configs/config.example.json)。生产配置位于 `${TRIM_PKGETC}/config.json`，必须由 root 持有且包用户不可写；可设 root:包用户组 0640。
+示例见 [configs/config.example.json](../configs/config.example.json)。生产配置位于 `${TRIM_PKGETC}/config.json`，必须由 root 持有且包用户不可写。只有 root 监督进程读取该文件；校验后的配置通过继承的管道（FD 4）交给降权的 Web 服务，因此 fnOS 把该目录下文件重置为 root:root 0700 时也不影响启动。
 
 `enabled` 默认 false，通过安装/配置向导明确开启。`allowed_users` 为空时允许所有符合账号策略且能经系统网关访问本应用的用户；设置用户名数组可进一步收窄。系统侧的应用授权配置也需要在真机验证。
 

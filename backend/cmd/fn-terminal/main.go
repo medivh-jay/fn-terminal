@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -137,15 +138,22 @@ func web(ctx context.Context, args []string) error {
 		return errors.New("web service must not run as root")
 	}
 	f := flag.NewFlagSet("web", flag.ContinueOnError)
-	cfg := f.String("config", "", "config path")
 	path := f.String("broker-socket", "", "broker path")
 	if e := f.Parse(args); e != nil {
 		return e
 	}
-	if os.Getenv("FNTERMINAL_LISTENER_FD") != "3" {
-		return errors.New("web mode requires a supervisor-provided listener")
+	if os.Getenv("FNTERMINAL_LISTENER_FD") != "3" || os.Getenv("FNTERMINAL_CONFIG_FD") != "4" {
+		return errors.New("web mode requires a supervisor-provided listener and configuration")
 	}
-	c, e := config.Load(*cfg)
+	// The root supervisor hands over the configuration it already validated,
+	// so the unprivileged web user never needs to read the config file. fnOS
+	// may reset files under its app config directory to root-only modes.
+	configFile := os.NewFile(4, "supervisor-config")
+	if configFile == nil {
+		return errors.New("missing configuration FD")
+	}
+	c, e := config.Parse(configFile)
+	configFile.Close()
 	if e != nil {
 		return e
 	}
@@ -227,13 +235,27 @@ func supervise(ctx context.Context, args []string) error {
 		return e
 	}
 	defer fd.Close()
+	encoded, e := json.Marshal(c)
+	if e != nil {
+		return e
+	}
+	configRead, configWrite, e := os.Pipe()
+	if e != nil {
+		return e
+	}
+	defer configRead.Close()
+	go func() {
+		// Fails with EPIPE, instead of blocking, if the child never starts.
+		_, _ = configWrite.Write(encoded)
+		configWrite.Close()
+	}()
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	brokerDone := make(chan error, 1)
 	go func() { brokerDone <- broker.New(c, account.UID).Serve(childCtx, b) }()
-	command := exec.Command(exe, "web", "--config", configPath, "--broker-socket", *path)
-	command.ExtraFiles = []*os.File{fd}
-	command.Env = []string{"FNTERMINAL_LISTENER_FD=3", "HOME=" + account.Home, "USER=" + account.Username, "PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+	command := exec.Command(exe, "web", "--broker-socket", *path)
+	command.ExtraFiles = []*os.File{fd, configRead}
+	command.Env = []string{"FNTERMINAL_LISTENER_FD=3", "FNTERMINAL_CONFIG_FD=4", "HOME=" + account.Home, "USER=" + account.Username, "PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	command.Dir = "/"
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
@@ -244,6 +266,8 @@ func supervise(ctx context.Context, args []string) error {
 		<-brokerDone
 		return e
 	}
+	// Only the child keeps the read end, so the writer cannot block once it exits.
+	configRead.Close()
 	childDone := make(chan error, 1)
 	go func() { childDone <- command.Wait() }()
 	slog.Info("production terminal started", "web_uid", account.UID, "version", version)
