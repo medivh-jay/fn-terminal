@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 import pathlib
 import re
 import sys
@@ -30,6 +31,16 @@ with tarfile.open(path, "r:gz") as outer:
         for line in outer.extractfile("manifest").read().decode().splitlines()
         if "=" in line
     )
+    # fnpack 1.3+ signs with the fnOS developer certificate; release packages
+    # must carry it. FNTERMINAL_ALLOW_UNSIGNED=1 accepts `fnpack build --nosign`
+    # debug packages, which must never be published.
+    names = set(outer.getnames())
+    signed = {"META-INF/signature.json", "META-INF/developer.crt"} <= names
+    if not signed and os.environ.get("FNTERMINAL_ALLOW_UNSIGNED") != "1":
+        raise SystemExit(
+            "FPK is not signed with an fnOS developer certificate "
+            "(import one with `fnpack cert import` or set FNTERMINAL_FNPACK_KEY/FNTERMINAL_FNPACK_CERT)"
+        )
     payload = outer.extractfile("app.tgz").read()
     if hashlib.md5(payload).hexdigest() != manifest.get("checksum"):
         raise SystemExit("FPK payload checksum mismatch")
@@ -87,4 +98,5 @@ with tarfile.open(path, "r:gz") as outer:
                 raise SystemExit(f"Payload pins do not match final archive: {name}")
 print(
     f"Final FPK ownership, lifecycle and checksum checks passed: {manifest['version']} / {manifest['platform']}"
+    + ("" if signed else " (UNSIGNED, do not publish)")
 )

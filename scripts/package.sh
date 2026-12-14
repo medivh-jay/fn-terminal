@@ -47,10 +47,20 @@ else
     echo 'fnpack not found; install the official tool or set FNTERMINAL_STAGE_ONLY=1 to validate the directory only' >&2
     exit 2
   }
+  # Sign with explicit key/certificate files (CI secrets) when given;
+  # otherwise fnpack uses the certificate imported with `fnpack cert import`.
+  task_sign=()
+  if [[ -n "${FNTERMINAL_FNPACK_KEY:-}" || -n "${FNTERMINAL_FNPACK_CERT:-}" ]]; then
+    [[ -s "${FNTERMINAL_FNPACK_KEY:-}" && -s "${FNTERMINAL_FNPACK_CERT:-}" ]] || {
+      echo 'FNTERMINAL_FNPACK_KEY and FNTERMINAL_FNPACK_CERT must both name non-empty files' >&2
+      exit 2
+    }
+    task_sign=(--key "$FNTERMINAL_FNPACK_KEY" --cert "$FNTERMINAL_FNPACK_CERT")
+  fi
   task_output="$(mktemp -d "$task_root/build/fnpack-$task_arch.XXXXXX")"
   cd "$task_output"
   if [[ "$(id -u)" == 0 ]]; then
-    "$task_fnpack" build --directory "$task_stage"
+    "$task_fnpack" build --directory "$task_stage" ${task_sign[@]+"${task_sign[@]}"}
   else
     command -v unshare >/dev/null || {
       echo 'Rootless FPK packaging requires util-linux unshare to emit root-owned archive metadata' >&2
@@ -58,7 +68,7 @@ else
     }
     # Map this build user to root only inside a new user namespace. Host file
     # permissions do not change; fnpack sees UID/GID 0 and writes correct headers.
-    unshare --user --map-root-user -- "$task_fnpack" build --directory "$task_stage"
+    unshare --user --map-root-user -- "$task_fnpack" build --directory "$task_stage" ${task_sign[@]+"${task_sign[@]}"}
   fi
   [[ -s "$task_appname.fpk" ]] || {
     echo 'fnpack did not produce an FPK; inspect its validation errors above' >&2

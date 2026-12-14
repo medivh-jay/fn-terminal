@@ -110,6 +110,16 @@ Go 源码不会随生命周期 cmd 打入安装包。编译后二进制及配置
 
 工具不在 PATH 时，可通过 `FNTERMINAL_FNPACK` 指定官方 fnpack 的完整路径。没有官方工具时可设 `FNTERMINAL_STAGE_ONLY=1` 只准备并检查目录；这不表示已生成 FPK。
 
+### 开发者证书签名
+
+需要 fnpack 1.3 及以上版本，安装包使用飞牛开发者证书签名。最终检查要求 FPK 含 `META-INF/signature.json` 与 `META-INF/developer.crt`，未签名的包会直接失败。
+
+- 本地：先执行一次 `fnpack cert import -key developer.key -crt developer.crt`，之后 `./scripts/package.sh` 自动使用已导入的证书；用 `fnpack cert status` 查看状态。
+- 指定文件：设置 `FNTERMINAL_FNPACK_KEY` 与 `FNTERMINAL_FNPACK_CERT` 为私钥和证书路径，脚本会传给 `fnpack build --key --cert`，不依赖已导入的证书。
+- 仅本地调试：fnpack 使用 `--nosign` 生成的未签名包，需同时设置 `FNTERMINAL_ALLOW_UNSIGNED=1` 才能通过检查，输出会标注 `UNSIGNED, do not publish`。不要发布此类包。
+
+GitHub Release 工作流从仓库 Secrets 读取证书：`FNOS_DEV_KEY` 为 `developer.key` 的 Base64，`FNOS_DEV_CERT` 为 `developer.crt` 的 Base64（单行，`base64 -w0 developer.key`）。私钥只在打包步骤前写入 runner 临时目录（0600），打包结束后无论成败都会删除。任何有仓库写权限的人都能修改工作流读取该私钥，请只授予可信成员写权限；更换证书时更新这两个 Secret 即可。
+
 支持 `arm64` 交叉编译及 `platform=arm` 打包；没有 ARM 真机验收记录前，不将它视为已验证平台。二进制嵌入前端资源，不依赖 NAS 上安装 Node.js 或 Go。
 
 `config/privilege` 声明 Root 生命周期，目的是运行受限监督/辅助进程并降权 Web 服务。需要向应用中心说明这项权限的用途和边界；是否允许上架以实际审核为准。
