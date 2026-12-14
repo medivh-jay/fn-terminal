@@ -111,7 +111,7 @@ printf '%s\n' DO_NOT_CHANGE > /sentinel
 chmod 0600 /sentinel
 callback=/var/apps/fnterminal/cmd/install_callback
 if [ "$1" = archive_install ]; then
-  tar -xzf /source/build/fnterminal-${FNTERMINAL_TEST_VERSION}-amd64.fpk -C /var/apps/fnterminal
+  tar -xzf /source/build/com.medivh.terminal-${FNTERMINAL_TEST_VERSION}-amd64.fpk -C /var/apps/fnterminal
   tar -xzf /var/apps/fnterminal/app.tgz -C "$TRIM_APPDEST"
   cp /var/apps/fnterminal/cmd/install_callback /tmp/installer/fnterminal/cmd/install_callback
   callback=/tmp/installer/fnterminal/cmd/install_callback

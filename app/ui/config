@@ -1,13 +1,13 @@
 {
   ".url": {
-    "fnterminal.main": {
+    "com.medivh.terminal.main": {
       "title": "终端",
       "icon": "images/icon_{0}.png",
       "type": "iframe",
       "protocol": "",
-      "gatewayPrefix": "/app/fnterminal",
+      "gatewayPrefix": "/app/com-medivh-terminal",
       "gatewaySocket": "app.sock",
-      "url": "/app/fnterminal/",
+      "url": "/app/com-medivh-terminal/",
       "allUsers": true
     }
   }

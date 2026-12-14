@@ -11,9 +11,9 @@
 ./build/fn-terminal-linux-amd64 dev
 ```
 
-打开 <http://127.0.0.1:8088/app/fnterminal/>。页面自动以运行开发服务的当前账号进入真实 shell；不是飞牛登录态模拟器，也不能用它测试跨用户身份切换。
+打开 <http://127.0.0.1:8088/app/com-medivh-terminal/>。页面自动以运行开发服务的当前账号进入真实 shell；不是飞牛登录态模拟器，也不能用它测试跨用户身份切换。
 
-开发界面热更新时，先运行上述开发服务，再执行 `npm --prefix web run dev`，打开 Vite 输出的本机地址下 `/app/fnterminal/` 路径。
+开发界面热更新时，先运行上述开发服务，再执行 `npm --prefix web run dev`，打开 Vite 输出的本机地址下 `/app/com-medivh-terminal/` 路径。
 
 界面支持终端尺寸同步、选区复制、剪贴板粘贴、清屏、全屏、手动重新连接、多标签与递归分屏。复制在 HTTP 下也能使用（非安全上下文自动降级为 `execCommand`）；只有“粘贴”按钮需要 HTTPS 或可信本机环境，键盘粘贴不受影响。
 
@@ -102,7 +102,9 @@ Go 源码不会随生命周期 cmd 打入安装包。编译后二进制及配置
 
 应用信息直接维护在根目录静态 [manifest](../manifest)，打包过程原样复制，不再生成或通过环境变量覆盖它。修改名称、版本、维护者、联系方式、兼容版本或更新说明时，直接编辑该文件。根 manifest 的架构是 `x86`；ARM 使用独立静态 [manifest.arm64](../manifest.arm64)，除 `platform=arm` 外其余字段必须一致，脚本会拒绝不一致的 ARM 构建。不要把包含单架构二进制的包声明为 `platform=all`。
 
-当前版本 `0.1.17`，产物为 `build/fnterminal-0.1.17-amd64.fpk`。构建脚本从静态 manifest 读取版本并写入 Go 二进制，打包文件名也读取该文件；后续发版不需要改脚本中的版本常量。`maintainer` / `distributor` 为 `medivh-jay`，开发者与发布者链接均指向 [项目仓库](https://github.com/medivh-jay/fn-terminal)。最低版本仍应按实际兼容性填写，未声明不表示兼容所有 fnOS。
+统一网关路径不能直接用包名。包名 `com.medivh.terminal` 含点号，而应用中心（fnOS 1.2.1202 的 `trim_app_center`）只接受以 `/app/` 加“把包名中所有 `.` 换成 `-`”开头的 `gatewayPrefix`，即 `/app/com-medivh-terminal`；否则只在 `/var/log/trim_app_center/info.log` 记一条 `has socket prefix ... but it is not valid`，不注册路由，网关对该路径返回 `Not Found`。[app/ui/config](../app/ui/config)、服务端 `Prefix`、前端与 Vite 配置须使用同一路径，打包检查会按此规则校验。
+
+当前版本 `0.1.17`，产物为 `build/com.medivh.terminal-0.1.17-amd64.fpk`。构建脚本从静态 manifest 读取版本并写入 Go 二进制，打包文件名也读取该文件；后续发版不需要改脚本中的版本常量。`maintainer` / `distributor` 为 `medivh-jay`，开发者与发布者链接均指向 [项目仓库](https://github.com/medivh-jay/fn-terminal)。最低版本仍应按实际兼容性填写，未声明不表示兼容所有 fnOS。
 
 脚本会创建独立的 `build/fpk-amd64.*/` 打包目录，检查 ELF 架构、向导、生命周期、图标和默认禁用状态，再调用官方 fnpack。非 root 构建使用 util-linux 的 `unshare --user --map-root-user`，仅在新用户命名空间内把构建者映射为 root，以生成正确的 root 归属元数据；不需要构建机 sudo 权限。最终检查覆盖外层与 app.tgz 内层 UID/GID、生命周期权限和官方 payload checksum，避免把构建机的 UID 1000 带进特权安装包。
 
@@ -124,7 +126,7 @@ https://github.com/medivh-jay/fn-terminal/releases/latest/download/fnpack.json
 
 GitHub 仓库需公开且已发布至少一个 Release。`fnpack.json` 是 Release 附件，无需在主分支提交带占位下载地址的源文件；也可以使用自行托管的该 JSON 直链。默认索引采用以应用 ID 为顶层键、以 `arch_diff` 区分架构的 FnDepot 格式，包含真实 FPK 的版本、架构、SHA-256 与大小；下载链接固定到对应版本标签，后续发版只更新稳定入口指向的新索引。其他商店的仓库首页识别规则各有差异，本仓库不宣称能用任意商店的仓库模式直接添加。
 
-默认格式与常见第三方仓库一致：`fnterminal` 下提供 `display_name`、`platform`、`desc`、`version`、`author`、`author_url`、`bug_report_url`、`install_type`、`size` 和 `arch_diff`，每个架构有自己的下载地址及实际大小。`labels` 使用逗号分隔文本，以兼容应用坏心当前将标签转为字符串的实现。URL 字段使用普通 URL 字符串。
+默认格式与常见第三方仓库一致：`com.medivh.terminal` 下提供 `display_name`、`platform`、`desc`、`version`、`author`、`author_url`、`bug_report_url`、`install_type`、`size` 和 `arch_diff`，每个架构有自己的下载地址及实际大小。`labels` 使用逗号分隔文本，以兼容应用坏心当前将标签转为字符串的实现。URL 字段使用普通 URL 字符串。
 
 同时发布 V2 索引，支持 V2 的客户端可改用 `releases/latest/download/fnpack.v2.json`，其中按架构提供整数大小与 SHA-256 供客户端校验。旧格式中的 SHA-256 扩展字段不代表所有旧客户端会执行校验，手动校验可使用 `SHA256SUMS`。本地生成 V2 时增加 `--format v2` 即可。
 
@@ -150,7 +152,7 @@ python3 scripts/build_source.py \
   --repository medivh-jay/fn-terminal \
   --tag v0.1.17 \
   --output build/fnpack.json \
-  build/fnterminal-0.1.17-amd64.fpk build/fnterminal-0.1.17-arm64.fpk
+  build/com.medivh.terminal-0.1.17-amd64.fpk build/com.medivh.terminal-0.1.17-arm64.fpk
 ```
 
 Release 附件名要与本地 FPK 文件名一致。版本标签必须含根目录 `ICON_256.PNG`，源使用对应标签的图标直链。仓库推送、GitHub Actions 云端运行和实际商店安装尚需发布后验收。

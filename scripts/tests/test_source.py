@@ -16,10 +16,10 @@ VERSION = (ROOT / "manifest").read_text().split("version=", 1)[1].splitlines()[0
 class SourceTests(unittest.TestCase):
     def package(self, root, platform, version=VERSION):
         data = (
-            f"appname=fnterminal\nversion={version}\nplatform={platform}\n"
-            "display_name=飞牛终端\ndesc=Terminal\nmaintainer=FN Terminal\ndistributor=FN Terminal\n"
+            f"appname=com.medivh.terminal\nversion={version}\nplatform={platform}\n"
+            "display_name=终端\ndesc=Terminal\nmaintainer=FN Terminal\ndistributor=FN Terminal\n"
         ).encode()
-        path = root / f"fnterminal-{version}-{platform}.fpk"
+        path = root / f"com.medivh.terminal-{version}-{platform}.fpk"
         with tarfile.open(path, "w:gz") as archive:
             entry = tarfile.TarInfo("manifest")
             entry.size = len(data)
@@ -54,7 +54,7 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             data = json.loads((root / "fnpack.json").read_text())
             self.assertEqual(data["schema_version"], "2")
-            app = data["apps"]["fnterminal"]
+            app = data["apps"]["com.medivh.terminal"]
             self.assertEqual(app["categories"], ["系统工具"])
             self.assertEqual(set(app["platform"]), {"x86", "arm"})
             self.assertEqual(
@@ -64,7 +64,7 @@ class SourceTests(unittest.TestCase):
             packages = app["releases"][VERSION]["packages"]
             self.assertEqual(
                 packages["x86"]["download_url"],
-                f"https://github.com/test-owner/terminal/releases/download/v{VERSION}/fnterminal-{VERSION}-x86.fpk",
+                f"https://github.com/test-owner/terminal/releases/download/v{VERSION}/com.medivh.terminal-{VERSION}-x86.fpk",
             )
             self.assertEqual(
                 packages["x86"]["sha256"], hashlib.sha256(x86.read_bytes()).hexdigest()
@@ -79,8 +79,8 @@ class SourceTests(unittest.TestCase):
             result = self.generate(root, x86, arm)
             self.assertEqual(result.returncode, 0, result.stderr)
             data = json.loads((root / "fnpack.json").read_text())
-            self.assertEqual(set(data), {"fnterminal"})
-            app = data["fnterminal"]
+            self.assertEqual(set(data), {"com.medivh.terminal"})
+            app = data["com.medivh.terminal"]
             self.assertEqual(app["version"], VERSION)
             self.assertEqual(app["author"], "medivh-jay")
             self.assertEqual(app["author_url"], "https://github.com/medivh-jay/fn-terminal")

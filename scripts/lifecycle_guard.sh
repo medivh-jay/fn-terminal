@@ -116,7 +116,7 @@ lifecycle_on_exit() {
   if [[ "${task_lifecycle_script:-}" == main && "${task_lifecycle_action:-}" == status && "$task_status" == 3 ]]; then return 0; fi
   trap - EXIT
   set +e
-  task_message="飞牛终端回调 ${task_lifecycle_script:-unknown} 失败：${TASK_PHASE:-执行回调}；行 $task_line，退出码 $task_status。${TASK_TRUST_ERROR:-}"
+  task_message="终端应用回调 ${task_lifecycle_script:-unknown} 失败：${TASK_PHASE:-执行回调}；行 $task_line，退出码 $task_status。${TASK_TRUST_ERROR:-}"
   printf '%s\n' "$task_message" >&2
   lifecycle_log_record FAIL "$task_message" || true
   # The platform supplies this path. Reject symlinks and unsafe parents; create

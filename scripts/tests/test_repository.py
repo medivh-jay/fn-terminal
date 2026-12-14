@@ -55,10 +55,10 @@ class RepositoryTests(unittest.TestCase):
             )
             manifest = (
                 "# Maintained by hand; preserve this comment and field order.\n"
-                "appname=fnterminal\nversion=6.7.8\ndisplay_name=飞牛终端\n"
+                "appname=com.medivh.terminal\nversion=6.7.8\ndisplay_name=终端\n"
                 "desc=Fixture terminal\nsource=thirdparty\nplatform=x86\n"
                 "maintainer=Fixture Maintainer\ndistributor=Fixture Maintainer\n"
-                "desktop_uidir=ui\ndesktop_applaunchname=fnterminal.main\n"
+                "desktop_uidir=ui\ndesktop_applaunchname=com.medivh.terminal.main\n"
                 "ctl_stop=true\ncheckport=false\nmicro_app=true\n"
                 "disable_authorization_path=true\nchangelog=Fixture\n"
             )
@@ -86,7 +86,7 @@ class RepositoryTests(unittest.TestCase):
                     text=True,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                with tarfile.open(root / "build/fnterminal-6.7.8-amd64.fpk") as archive:
+                with tarfile.open(root / "build/com.medivh.terminal-6.7.8-amd64.fpk") as archive:
                     self.assertIn(b"6.7.8", archive.extractfile("manifest").read())
             (stages[0] / "manifest").write_text(manifest.replace("platform=x86", "platform=arm"))
             result = subprocess.run(

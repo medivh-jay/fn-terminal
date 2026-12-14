@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test('real shell, Chinese output, manual reconnect and clear', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await expect(page.getByRole('tab', { selected: true })).toContainText('Shell');
   await page.locator('.xterm-helper-textarea').focus();
@@ -20,7 +20,7 @@ test('real shell, Chinese output, manual reconnect and clear', async ({ page }) 
 
 test('narrow screen keeps one compact toolbar without a footer', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await expect(page.getByRole('button', { name: '新建终端', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '清屏', exact: true })).toBeVisible();
@@ -46,7 +46,7 @@ test('narrow screen keeps one compact toolbar without a footer', async ({ page }
 });
 
 test('tabs keep independent shells and output while inactive', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   const first = page.getByRole('tab').first();
   await page.locator('.terminal-session:not([hidden]) .xterm-helper-textarea').focus();
@@ -90,7 +90,7 @@ test('tabs keep independent shells and output while inactive', async ({ page }) 
 });
 
 test('reconnecting the active tab at capacity preserves other sessions', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   for (let count = 1; count < 4; count++) {
     await expect(page.locator('#connection-text')).toHaveText('已连接');
     await page.getByRole('button', { name: '新建终端', exact: true }).click();
@@ -112,7 +112,7 @@ test('reconnecting the active tab at capacity preserves other sessions', async (
 });
 
 test('delayed paste stays with its original tab after switching', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await page.getByRole('button', { name: '新建终端', exact: true }).click();
   await expect(page.locator('#connection-text')).toHaveText('已连接');
@@ -146,7 +146,7 @@ test('delayed paste stays with its original tab after switching', async ({ page 
 });
 
 test('delayed clipboard read is cancelled if its shell reconnects', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
@@ -179,7 +179,7 @@ test('inactive tab continues consuming output beyond the transport window', asyn
       if (event.payload.toString() === '{"type":"ack"}') acknowledgements++;
     });
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.type(
@@ -199,7 +199,7 @@ test('inactive tab continues consuming output beyond the transport window', asyn
 
 test('authentication failure is visible and does not show a fake prompt', async ({ page }) => {
   await page.route('**/api/me', (route) => route.fulfill({ status: 401, body: 'unauthorized' }));
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#empty-message')).toHaveText('无法连接终端');
   await expect(page.locator('#empty-detail')).toContainText('已登录的飞牛桌面');
   await expect(page.locator('#connection-text')).toHaveText('连接失败');
@@ -208,10 +208,10 @@ test('authentication failure is visible and does not show a fake prompt', async 
 test('connection rejected before ready remains a failure rather than an ended session', async ({
   page,
 }) => {
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.close({ code: 1008, reason: '连接校验失败' });
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('连接失败');
   await expect(page.locator('#empty-message')).toHaveText('无法连接终端');
 });
@@ -222,14 +222,14 @@ test('ticket request failure is visible before opening a WebSocket', async ({ pa
   await page.route('**/api/ws-ticket', (route) =>
     route.fulfill({ status: 503, body: 'unavailable' }),
   );
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('连接失败');
   await expect(page.locator('#empty-detail')).toContainText('无法验证本次连接');
   expect(sockets).toBe(0);
 });
 
 test('gateway Host rewrite connects and reconnects without an origin list', async ({ page }) => {
-  await page.goto('http://127.0.0.1:18089/app/fnterminal/');
+  await page.goto('http://127.0.0.1:18089/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.type("printf '\\nGATEWAY_'; printf 'OK\\n'");
@@ -242,7 +242,7 @@ test('gateway Host rewrite connects and reconnects without an origin list', asyn
 test('foreign browser page cannot obtain a ticket or open a terminal', async ({ page }) => {
   await page.goto('http://127.0.0.1:18089/foreign-page');
   const result = await page.evaluate(async () => {
-    const destination = 'http://127.0.0.1:18088/app/fnterminal';
+    const destination = 'http://127.0.0.1:18088/app/com-medivh-terminal';
     let readable = false;
     try {
       await fetch(`${destination}/api/ws-ticket`, {
@@ -273,7 +273,7 @@ test('theme changes recolor existing and new tabs without replacing their shells
 }) => {
   let sockets = 0;
   page.on('websocket', () => sockets++);
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.type('THEME_SESSION=KEPT');
@@ -333,7 +333,7 @@ test('themes remain usable when browser preference storage is unavailable', asyn
       },
     }),
   );
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await expect(page.getByRole('combobox', { name: '主题', exact: true })).toHaveValue('pine');
   await page.getByRole('combobox', { name: '主题', exact: true }).selectOption('graphite');
@@ -343,7 +343,7 @@ test('themes remain usable when browser preference storage is unavailable', asyn
 
 test('an invalid stored theme falls back to a usable palette', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('fnterminal.theme', 'constructor'));
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await expect(page.getByRole('combobox', { name: '主题', exact: true })).toHaveValue('pine');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'pine');

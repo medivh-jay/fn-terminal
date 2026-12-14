@@ -79,7 +79,7 @@ func TestRejectedOriginLogsBothHostsWithoutCredentials(t *testing.T) {
 	c := config.Defaults()
 	c.AllowedOrigins = []string{"https://trusted.example"}
 	h := New(Options{Config: c, Logger: logger})
-	r := httptest.NewRequest("GET", "http://localhost/app/fnterminal/ws", nil)
+	r := httptest.NewRequest("GET", "http://localhost/app/com-medivh-terminal/ws", nil)
 	r.Header.Set("Origin", "https://nas.example.com")
 	r.Header.Set("Cookie", "NAS_SECRET_COOKIE")
 	r.Header.Set("Authorization", "Bearer NAS_SECRET_TOKEN")
@@ -163,7 +163,7 @@ func TestBrokerConnectionFailureIsLoggedWithoutLeakingToResponse(t *testing.T) {
 	h := New(Options{Config: c, Development: true, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Connect: func(ctx context.Context, cl identity.Claims, s terminal.Size) (net.Conn, error) {
 		return broker.Dial(ctx, path, cl, s)
 	}})
-	r := httptest.NewRequest("GET", "http://localhost/app/fnterminal/ws", nil)
+	r := httptest.NewRequest("GET", "http://localhost/app/com-medivh-terminal/ws", nil)
 	r.Header.Set("Origin", "http://localhost")
 	r.Header.Set("Sec-WebSocket-Protocol", websocketProtocol+", "+ticketProtocolPrefix+obtainTicket(t, h, "http://localhost"))
 	w := httptest.NewRecorder()
@@ -186,13 +186,13 @@ func TestProductionRejectsMissingIdentityAndCrossOriginBeforeConnecting(t *testi
 		t.Fatal("unauthorized request reached broker")
 		return nil, nil
 	}})
-	r := httptest.NewRequest("GET", "http://nas/app/fnterminal/api/me", nil)
+	r := httptest.NewRequest("GET", "http://nas/app/com-medivh-terminal/api/me", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != 401 {
 		t.Fatalf("missing identity: %d", w.Code)
 	}
-	r = httptest.NewRequest("GET", "http://nas/app/fnterminal/ws", nil)
+	r = httptest.NewRequest("GET", "http://nas/app/com-medivh-terminal/ws", nil)
 	r.Header.Set("Origin", "https://evil.example")
 	r.Header.Set("X-Trim-Userid", "1000")
 	r.Header.Set("X-Trim-Username", "medivh")
@@ -205,7 +205,7 @@ func TestProductionRejectsMissingIdentityAndCrossOriginBeforeConnecting(t *testi
 }
 func TestDevelopmentRejectsDNSRebindingHost(t *testing.T) {
 	h := New(Options{Config: config.Defaults(), Development: true})
-	r := httptest.NewRequest("GET", "http://attacker.example/app/fnterminal/api/me", nil)
+	r := httptest.NewRequest("GET", "http://attacker.example/app/com-medivh-terminal/api/me", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != 403 {
@@ -239,7 +239,7 @@ func TestRealWebSocketRoundTripAndInvalidControl(t *testing.T) {
 	}})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	resp, e := http.Get(srv.URL + "/app/fnterminal/api/me")
+	resp, e := http.Get(srv.URL + "/app/com-medivh-terminal/api/me")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -255,7 +255,7 @@ func TestRealWebSocketRoundTripAndInvalidControl(t *testing.T) {
 	}
 	wsctx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
-	ws, _, e := websocket.Dial(wsctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/app/fnterminal/ws?uid=0", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {srv.URL}}, Subprotocols: []string{websocketProtocol, ticketProtocolPrefix + obtainTicket(t, h, srv.URL)}})
+	ws, _, e := websocket.Dial(wsctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/app/com-medivh-terminal/ws?uid=0", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {srv.URL}}, Subprotocols: []string{websocketProtocol, ticketProtocolPrefix + obtainTicket(t, h, srv.URL)}})
 	if e != nil {
 		t.Fatal(e)
 	}

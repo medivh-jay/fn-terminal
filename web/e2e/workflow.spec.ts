@@ -19,7 +19,7 @@ test('parenthesis shortcuts split the focused pane without sending input and res
       if (typeof payload !== 'string') inputs.push(payload.toString());
     }),
   );
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   await panes(page).first().locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Control+Shift+Digit9');
@@ -44,7 +44,7 @@ test('parenthesis shortcuts split the focused pane without sending input and res
 });
 
 test('shell exit removes only its pane and collapses the split', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   await panes(page)
     .first()
@@ -61,11 +61,11 @@ test('shell exit removes only its pane and collapses the split', async ({ page }
 
 test('transport interruption keeps the pane available for reconnect', async ({ page }) => {
   let disconnect: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.connectToServer();
     disconnect = () => socket.close({ code: 1011, reason: 'network interrupted' });
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   disconnect!();
   await expect(page.locator('#connection-text')).toHaveText('会话已结束');
@@ -87,11 +87,11 @@ async function occurrences(page: Page, text: string): Promise<number> {
 
 test('a lost connection is explained and later input is not silently dropped', async ({ page }) => {
   let disconnect: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.connectToServer();
     disconnect = () => socket.close({ code: 1011, reason: 'network interrupted' });
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   disconnect!();
   await expect(visibleRows(page)).toContainText(lostNotice);
@@ -119,10 +119,10 @@ test('a lost connection is explained and later input is not silently dropped', a
 test('a server-explained expiry adds no second notice but still answers input', async ({
   page,
 }) => {
-  const expiry = '[飞牛终端] 长时间无操作，会话已断开。';
+  const expiry = '[终端] 长时间无操作，会话已断开。';
   const sent: unknown[] = [];
   let expire: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.onMessage((message) => sent.push(message));
     socket.send(JSON.stringify({ type: 'ready', uid: 1000, username: 'tester' }));
     expire = () => {
@@ -137,7 +137,7 @@ test('a server-explained expiry adds no second notice but still answers input', 
       );
     };
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   expire!();
   await expect(visibleRows(page)).toContainText(expiry);
@@ -152,14 +152,14 @@ test('a server-explained expiry adds no second notice but still answers input', 
 
 test('an unexplained session end is announced in the terminal', async ({ page }) => {
   let end: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.connectToServer();
     end = () => {
       socket.send(JSON.stringify({ type: 'exit', message: '会话已结束', reason: 'session_end' }));
       socket.close({ code: 1000 });
     };
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   end!();
   await expect(visibleRows(page)).toContainText('会话已结束。请点击此窗格，再点击右上角“重新连接”');
@@ -170,7 +170,7 @@ test('a connection lost inside a full-screen program stays readable and quiet', 
   page,
 }) => {
   let disconnect: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.send(JSON.stringify({ type: 'ready', uid: 1000, username: 'tester' }));
     disconnect = () => {
       // Alternate screen, mouse and focus reports, hidden cursor, then a truncated
@@ -181,7 +181,7 @@ test('a connection lost inside a full-screen program stays readable and quiet', 
       socket.close({ code: 1006 });
     };
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   disconnect!();
   await expect(visibleRows(page)).toContainText(lostNotice);
@@ -200,7 +200,7 @@ test('reconnecting a clicked lost pane leaves the shell in the other pane runnin
   page,
 }) => {
   const sockets: { closed: boolean; drop: () => void }[] = [];
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.connectToServer();
     const entry = {
       closed: false,
@@ -211,7 +211,7 @@ test('reconnecting a clicked lost pane leaves the shell in the other pane runnin
     });
     sockets.push(entry);
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   await panes(page).first().locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Control+Shift+Digit9');
@@ -245,7 +245,7 @@ test('reconnecting a clicked lost pane leaves the shell in the other pane runnin
 test('last shell exit closes its script-opened app window', async ({ page }) => {
   await page.goto('/foreign-page');
   const popupPromise = page.waitForEvent('popup');
-  await page.evaluate(() => window.open('/app/fnterminal/', '_blank'));
+  await page.evaluate(() => window.open('/app/com-medivh-terminal/', '_blank'));
   const popup = await popupPromise;
   await connected(popup);
   const closed = popup.waitForEvent('close');
@@ -273,7 +273,7 @@ test('last exit closes the fnOS host page through the real official SDK', async 
         }
       });
     </script>
-    <iframe title="Terminal" src="/app/fnterminal/" style="width:1100px;height:650px"></iframe>
+    <iframe title="Terminal" src="/app/com-medivh-terminal/" style="width:1100px;height:650px"></iframe>
   `,
     }),
   );
@@ -292,7 +292,7 @@ test('last exit closes the fnOS host page through the real official SDK', async 
 
 test('exiting a background tab preserves the active shell and focus', async ({ page }) => {
   let release: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     const upstream = socket.connectToServer();
     upstream.onMessage((message) => {
       if (typeof message === 'string' && JSON.parse(message).type === 'exit')
@@ -303,7 +303,7 @@ test('exiting a background tab preserves the active shell and focus', async ({ p
     upstream.onClose(() => {});
     socket.onMessage((message) => upstream.send(message));
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   await command(page, panes(page).first(), 'exit');
   await expect.poll(() => !!release).toBe(true);
@@ -318,7 +318,7 @@ test('exiting a background tab preserves the active shell and focus', async ({ p
 
 test('an unfocused pane exiting does not steal toolbar focus', async ({ page }) => {
   let release: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     const upstream = socket.connectToServer();
     upstream.onMessage((message) => {
       if (typeof message === 'string' && JSON.parse(message).type === 'exit')
@@ -328,7 +328,7 @@ test('an unfocused pane exiting does not steal toolbar focus', async ({ page }) 
     upstream.onClose(() => {});
     socket.onMessage((message) => upstream.send(message));
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   await panes(page).first().locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Control+Shift+Digit9');
@@ -350,14 +350,14 @@ test('an unfocused pane exiting does not steal toolbar focus', async ({ page }) 
 
 test('session end without a confirmed shell exit keeps the UI reconnectable', async ({ page }) => {
   let end: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     socket.connectToServer();
     end = () => {
       socket.send(JSON.stringify({ type: 'exit', message: '会话已结束', reason: 'session_end' }));
       socket.close({ code: 1000 });
     };
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   end!();
   await expect(page.locator('#connection-text')).toHaveText('会话已结束');
@@ -368,7 +368,7 @@ test('session end without a confirmed shell exit keeps the UI reconnectable', as
 test('parenthesis symbols work on other layouts and held keys create only one pane', async ({
   page,
 }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await connected(page);
   const keyboard = {
     key: '(',
@@ -409,7 +409,7 @@ test('a delayed host bridge cannot close sessions created after the last exit', 
         }
       });
     </script>
-    <iframe src="/app/fnterminal/" style="width:1100px;height:650px"></iframe>
+    <iframe src="/app/com-medivh-terminal/" style="width:1100px;height:650px"></iframe>
   `,
     }),
   );

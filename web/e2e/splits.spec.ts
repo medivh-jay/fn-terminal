@@ -14,7 +14,7 @@ async function split(page: Page, pane: Locator, direction: '上下' | '左右'):
 }
 
 test('right-click split submenu opens to the right and splits can be nested', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await command(page, panes(page).first(), 'SPLIT_VALUE=ORIGINAL');
   await panes(page)
@@ -70,7 +70,7 @@ test('split menus respect viewport edges and all panes share the session limit',
   page,
 }) => {
   await page.setViewportSize({ width: 640, height: 480 });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await panes(page)
     .first()
@@ -97,7 +97,7 @@ test('split menus respect viewport edges and all panes share the session limit',
 });
 
 test('context menu supports keyboard selection and closes on outside click', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Shift+F10');
@@ -118,7 +118,7 @@ test('context menu supports keyboard selection and closes on outside click', asy
 test('context copy preserves the selection and paste uses the right-clicked pane', async ({
   page,
 }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await split(page, panes(page).first(), '左右');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
@@ -157,7 +157,7 @@ test('context copy preserves the selection and paste uses the right-clicked pane
 });
 
 test('divider resizing updates the original shell PTY dimensions', async ({ page }) => {
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await split(page, panes(page).first(), '左右');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
@@ -190,7 +190,7 @@ test('right mouse events do not reach a terminal application reporting mouse inp
       if (data.includes('\u001b[<')) reports.push(data);
     }),
   );
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await command(
     page,
@@ -215,7 +215,7 @@ test('a late shell ready message does not steal focus from the open context menu
   page,
 }) => {
   let ready: (() => void) | undefined;
-  await page.routeWebSocket('**/app/fnterminal/ws', (socket) => {
+  await page.routeWebSocket('**/app/com-medivh-terminal/ws', (socket) => {
     const upstream = socket.connectToServer();
     upstream.onMessage((message) => {
       if (typeof message === 'string' && JSON.parse(message).type === 'ready')
@@ -224,7 +224,7 @@ test('a late shell ready message does not steal focus from the open context menu
     });
     socket.onMessage((message) => upstream.send(message));
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect.poll(() => !!ready).toBe(true);
   await panes(page)
     .first()

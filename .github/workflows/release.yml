@@ -94,5 +94,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "飞牛终端 $GITHUB_REF_NAME" --generate-notes release/*.fpk release/fnpack.json release/fnpack.v2.json release/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "终端 $GITHUB_REF_NAME" --generate-notes release/*.fpk release/fnpack.json release/fnpack.v2.json release/SHA256SUMS
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

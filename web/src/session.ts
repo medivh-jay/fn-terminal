@@ -11,9 +11,9 @@ export interface SessionEvents {
   exited(session: TerminalSession): void;
 }
 
-const prefix = '/app/fnterminal';
+const prefix = '/app/com-medivh-terminal';
 
-const terminalNotice = (text: string) => `\r\n\x1b[33m[飞牛终端] ${text}\x1b[0m\r\n`;
+const terminalNotice = (text: string) => `\r\n\x1b[33m[终端] ${text}\x1b[0m\r\n`;
 // The toolbar button acts on the focused pane, so in a split the pane must be
 // selected first; otherwise the button replaces the shell of a healthy neighbour.
 const reconnectAdvice = '请点击此窗格，再点击右上角“重新连接”打开新的 Shell。';

@@ -13,7 +13,7 @@ export default defineConfig({
   webServer: [
     {
       command: '../build/fn-terminal-linux-amd64 dev --listen 127.0.0.1:18088',
-      url: 'http://127.0.0.1:18088/app/fnterminal/api/me',
+      url: 'http://127.0.0.1:18088/app/com-medivh-terminal/api/me',
       reuseExistingServer: false,
       timeout: 10000,
     },

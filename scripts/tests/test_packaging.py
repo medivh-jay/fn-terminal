@@ -26,7 +26,7 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with tarfile.open(
             ROOT
-            / f"build/fnterminal-{(ROOT / 'manifest').read_text().split('version=',1)[1].splitlines()[0]}-amd64.fpk",
+            / f"build/com.medivh.terminal-{(ROOT / 'manifest').read_text().split('version=',1)[1].splitlines()[0]}-amd64.fpk",
             "r:gz",
         ) as outer:
             for entry in outer.getmembers():

@@ -53,8 +53,21 @@ for name in [
     json.loads((p / name).read_text())
 if json.loads((p / "app/config.example.json").read_text())["enabled"]:
     raise SystemExit("Terminal must be disabled before administrator opt-in")
-entry = json.loads((p / "app/ui/config").read_text())[".url"]["fnterminal.main"]
-if entry["gatewayPrefix"] != "/app/fnterminal" or entry["gatewaySocket"] != "app.sock":
+# fnOS routes the gateway prefix to /var/apps/{appname}/target/<gatewaySocket>.
+# App Center (trim_app_center, fnOS 1.2.1202) only registers a prefix starting
+# with "/app/" + appname with every "." replaced by "-"; otherwise it logs
+# "has socket prefix ... but it is not valid" and the gateway answers Not Found.
+gateway_prefix = "/app/" + manifest["appname"].replace(".", "-")
+launch = manifest["desktop_applaunchname"]
+if launch != f"{manifest['appname']}.main":
+    raise SystemExit("Desktop launch entry must be named after the appname")
+entry = json.loads((p / "app/ui/config").read_text())[".url"].get(launch)
+if (
+    not entry
+    or entry["gatewayPrefix"] != gateway_prefix
+    or entry["gatewaySocket"] != "app.sock"
+    or not entry["url"].startswith(gateway_prefix + "/")
+):
     raise SystemExit("Gateway routing does not match the application")
 for script in (p / "cmd").iterdir():
     if script.is_file():

@@ -1,6 +1,6 @@
-appname=fnterminal
+appname=com.medivh.terminal
 version=0.1.17
-display_name=飞牛终端
+display_name=终端
 desc=以当前 NAS 本地用户身份打开交互式终端。首次使用需管理员启用。
 source=thirdparty
 platform=arm
@@ -9,7 +9,7 @@ maintainer_url=https://github.com/medivh-jay/fn-terminal
 distributor=medivh-jay
 distributor_url=https://github.com/medivh-jay/fn-terminal
 desktop_uidir=ui
-desktop_applaunchname=fnterminal.main
+desktop_applaunchname=com.medivh.terminal.main
 ctl_stop=true
 checkport=false
 micro_app=true

@@ -33,7 +33,7 @@ test.describe('plain HTTP (no async Clipboard API)', () => {
         get: () => undefined,
       });
     });
-    await page.goto('/app/fnterminal/');
+    await page.goto('/app/com-medivh-terminal/');
     await expect(page.locator('#connection-text')).toHaveText('已连接');
     await page.evaluate(() => (window as any).realClipboard.writeText('BEFORE'));
   });
@@ -78,7 +78,7 @@ test('copy falls back when a secure context rejects the Clipboard API', async ({
       }),
     });
   });
-  await page.goto('/app/fnterminal/');
+  await page.goto('/app/com-medivh-terminal/');
   await expect(page.locator('#connection-text')).toHaveText('已连接');
   await selectMarker(page, 'DENIED_COPY');
   await page.getByRole('button', { name: '复制', exact: true }).click();
@@ -107,7 +107,7 @@ test.describe('Ctrl+Shift+C copy shortcut', () => {
   });
 
   test('copies over HTTP without sending the key to the shell', async ({ page }) => {
-    await page.goto('/app/fnterminal/');
+    await page.goto('/app/com-medivh-terminal/');
     await expect(page.locator('#connection-text')).toHaveText('已连接');
     await page.evaluate(() => (window as any).realClipboard.writeText('BEFORE'));
     await selectMarker(page, 'KEY_COPY');
@@ -133,7 +133,7 @@ test.describe('Ctrl+Shift+C copy shortcut', () => {
   });
 
   test('without a selection only explains what to do', async ({ page }) => {
-    await page.goto('/app/fnterminal/');
+    await page.goto('/app/com-medivh-terminal/');
     await expect(page.locator('#connection-text')).toHaveText('已连接');
     await pane(page).locator('.xterm-helper-textarea').focus();
     await page.keyboard.press('Control+Shift+C');
@@ -148,7 +148,7 @@ test.describe('Ctrl+Shift+C copy shortcut', () => {
         get: () => 'MacIntel',
       }),
     );
-    await page.goto('/app/fnterminal/');
+    await page.goto('/app/com-medivh-terminal/');
     await expect(page.locator('#connection-text')).toHaveText('已连接');
     await pane(page).locator('.xterm-helper-textarea').focus();
     await page.keyboard.press('Control+Shift+C');
