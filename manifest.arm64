@@ -1,5 +1,5 @@
 appname=com.medivh.terminal
-version=0.1.17
+version=0.1.18
 display_name=终端
 desc=以当前 NAS 本地用户身份打开交互式终端。首次使用需管理员启用。
 source=thirdparty
@@ -14,4 +14,4 @@ ctl_stop=true
 checkport=false
 micro_app=true
 disable_authorization_path=true
-changelog=修复 iOS 飞牛 App 内打开终端提示“无法验证本次连接”：兼容 App 内浏览器发送的 Origin: null；连接失败时在终端内显示具体原因。
+changelog=应用更名为“终端”，包名改为 com.medivh.terminal，需先卸载旧版再安装；修复 iOS 客户端内打开终端提示“无法验证本次连接”：兼容其内置浏览器发送的 Origin: null；连接失败时在终端内显示具体原因；修复部分 fnOS 版本重置配置文件权限后启用失败的问题。
