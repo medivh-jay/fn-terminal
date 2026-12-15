@@ -76,10 +76,20 @@ jobs:
         run: |
           bash scripts/package.sh amd64
           python3 -m unittest discover -s scripts/tests -v
+      # The fnOS app store edition asks for the account password before any
+      # shell; it is published next to, not in, the third-party source index.
+      - name: Build and package x86 store edition
+        run: |
+          FNTERMINAL_SKIP_WEB=1 bash scripts/build.sh amd64 store
+          [[ "$(build/fn-terminal-linux-amd64-store version)" == *"(store)" ]] || { echo 'store binary does not report the store edition' >&2; exit 1; }
+          [[ "$(build/fn-terminal-linux-amd64 version)" != *"(store)" ]] || { echo 'standard binary reports the store edition' >&2; exit 1; }
+          bash scripts/package.sh amd64 store
       - name: Cross-build and package ARM
         run: |
           bash scripts/build.sh arm64
           bash scripts/package.sh arm64
+          FNTERMINAL_SKIP_WEB=1 bash scripts/build.sh arm64 store
+          bash scripts/package.sh arm64 store
       - name: Remove fnOS developer certificate
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/fnos-signing"
@@ -90,7 +100,7 @@ jobs:
           python3 scripts/build_source.py --repository "$GITHUB_REPOSITORY" --tag "v$version" --output build/fnpack.json "build/$appname-$version-amd64.fpk" "build/$appname-$version-arm64.fpk"
           python3 scripts/build_source.py --repository "$GITHUB_REPOSITORY" --tag "v$version" --format v2 --output build/fnpack.v2.json "build/$appname-$version-amd64.fpk" "build/$appname-$version-arm64.fpk"
           cd build
-          sha256sum "$appname-$version-amd64.fpk" "$appname-$version-arm64.fpk" > SHA256SUMS
+          sha256sum "$appname-$version-amd64.fpk" "$appname-$version-arm64.fpk" "$appname-$version-amd64-store.fpk" "$appname-$version-arm64-store.fpk" > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-packages

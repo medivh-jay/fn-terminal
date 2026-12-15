@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -28,6 +29,27 @@ import (
 
 var version = "dev"
 
+// edition is set at build time. "store" (the fnOS app store build) requires the
+// user's account password before any shell opens; the default opens directly.
+var edition = ""
+
+func storeEdition() bool { return edition == "store" }
+
+// withLogin adds the store edition's password login, routed to the broker.
+func withLogin(o server.Options, path string) server.Options {
+	if !storeEdition() {
+		return o
+	}
+	o.RequireLogin = true
+	o.Login = func(ctx context.Context, c identity.Claims, password string) (string, error) {
+		return broker.Login(ctx, path, c, password)
+	}
+	o.CheckLogin = func(ctx context.Context, c identity.Claims, token string) error {
+		return broker.CheckLogin(ctx, path, c, token)
+	}
+	return o
+}
+
 func main() {
 	if e := run(os.Args[1:]); e != nil {
 		slog.Error("application stopped", "error", e)
@@ -39,7 +61,11 @@ func run(args []string) error {
 		return errors.New("usage: fn-terminal dev|supervise|version")
 	}
 	if args[0] == "version" {
-		fmt.Println(version)
+		if storeEdition() {
+			fmt.Println(version + " (store)")
+		} else {
+			fmt.Println(version)
+		}
 		return nil
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -60,6 +86,9 @@ func run(args []string) error {
 func development(ctx context.Context, args []string) error {
 	f := flag.NewFlagSet("dev", flag.ContinueOnError)
 	address := f.String("listen", "127.0.0.1:8088", "loopback listen address")
+	// Without root the broker cannot run unix_chkpwd, so the store edition's
+	// login page is exercised locally against this password instead.
+	devPassword := f.String("login-password", "", "store edition only: password the development login accepts")
 	if e := f.Parse(args); e != nil {
 		return e
 	}
@@ -96,6 +125,15 @@ func development(ctx context.Context, args []string) error {
 	defer cancel()
 	b := broker.New(c, account.UID)
 	b.Development = true
+	if storeEdition() {
+		want := *devPassword
+		b.RequirePassword(func(_ context.Context, _ string, password string) error {
+			if want == "" || subtle.ConstantTimeCompare([]byte(password), []byte(want)) != 1 {
+				return broker.ErrLoginInvalid
+			}
+			return nil
+		})
+	}
 	done := make(chan error, 1)
 	go func() { done <- b.Serve(child, l) }()
 	listener, e := net.Listen("tcp", *address)
@@ -103,15 +141,15 @@ func development(ctx context.Context, args []string) error {
 		return e
 	}
 	slog.Info("development terminal listening", "url", "http://"+*address+server.Prefix+"/", "uid", account.UID)
-	e = serveHTTP(child, listener, server.Options{Config: c, Development: true, Connect: connector(path)})
+	e = serveHTTP(child, listener, withLogin(server.Options{Config: c, Development: true, Connect: connector(path)}, path))
 	cancel()
 	l.Close()
 	<-done
 	return e
 }
 func connector(path string) server.Connector {
-	return func(ctx context.Context, c identity.Claims, size terminal.Size) (net.Conn, error) {
-		return broker.Dial(ctx, path, c, size)
+	return func(ctx context.Context, c identity.Claims, size terminal.Size, login string) (net.Conn, error) {
+		return broker.Dial(ctx, path, c, size, login)
 	}
 }
 func serveHTTP(ctx context.Context, l net.Listener, o server.Options) error {
@@ -170,7 +208,7 @@ func web(ctx context.Context, args []string) error {
 	if _, ok := l.(*net.UnixListener); !ok {
 		return errors.New("gateway listener must be a Unix socket")
 	}
-	return serveHTTP(ctx, l, server.Options{Config: c, AppUID: uint32(os.Geteuid()), Connect: connector(*path)})
+	return serveHTTP(ctx, l, withLogin(server.Options{Config: c, AppUID: uint32(os.Geteuid()), Connect: connector(*path)}, *path))
 }
 func supervise(ctx context.Context, args []string) error {
 	if os.Geteuid() != 0 {
@@ -252,7 +290,11 @@ func supervise(ctx context.Context, args []string) error {
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	brokerDone := make(chan error, 1)
-	go func() { brokerDone <- broker.New(c, account.UID).Serve(childCtx, b) }()
+	brokerServer := broker.New(c, account.UID)
+	if storeEdition() {
+		brokerServer.RequirePassword(broker.SystemPasswordVerifier)
+	}
+	go func() { brokerDone <- brokerServer.Serve(childCtx, b) }()
 	command := exec.Command(exe, "web", "--broker-socket", *path)
 	command.ExtraFiles = []*os.File{fd, configRead}
 	command.Env = []string{"FNTERMINAL_LISTENER_FD=3", "FNTERMINAL_CONFIG_FD=4", "HOME=" + account.Home, "USER=" + account.Username, "PATH=/usr/bin:/bin", "LANG=C.UTF-8"}

@@ -24,7 +24,9 @@ type connectionTicket struct {
 	origin string
 	// opaque is set when the ticket request carried "Origin: null" (the fnOS
 	// iOS app WebView); the WebSocket may then also arrive with "null".
-	opaque  bool
+	opaque bool
+	// login is the store edition's password-login token, handed to the broker.
+	login   string
 	expires time.Time
 }
 
@@ -35,7 +37,7 @@ type ticketStore struct {
 
 func newTicketStore() *ticketStore { return &ticketStore{pending: make(map[string]connectionTicket)} }
 
-func (s *ticketStore) issue(claims identity.Claims, origin string, opaque bool, now time.Time) (string, error) {
+func (s *ticketStore) issue(claims identity.Claims, origin string, opaque bool, login string, now time.Time) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
@@ -56,35 +58,36 @@ func (s *ticketStore) issue(claims identity.Claims, origin string, opaque bool, 
 		return "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(secret[:])
-	s.pending[token] = connectionTicket{claims: claims, origin: origin, opaque: opaque, expires: now.Add(time.Minute)}
+	s.pending[token] = connectionTicket{claims: claims, origin: origin, opaque: opaque, login: login, expires: now.Add(time.Minute)}
 	return token, nil
 }
 
-func (s *ticketStore) consume(token string, claims identity.Claims, origin string, now time.Time) bool {
+// consume returns the ticket's login token once, if it is valid for claims and origin.
+func (s *ticketStore) consume(token string, claims identity.Claims, origin string, now time.Time) (string, bool) {
 	if len(token) != 43 {
-		return false
+		return "", false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ticket, ok := s.pending[token]
 	if !ok {
-		return false
+		return "", false
 	}
 	if !now.Before(ticket.expires) {
 		delete(s.pending, token)
-		return false
+		return "", false
 	}
 	if ticket.claims != claims || (ticket.origin != origin && !(ticket.opaque && origin == opaqueOrigin)) {
-		return false
+		return "", false
 	}
 	delete(s.pending, token)
-	return true
+	return ticket.login, true
 }
 
-// No CORS is granted. The non-simple custom header prevents a foreign page
-// from issuing a credentialed request; its browser preflight is rejected.
-func issueConnectionTicket(w http.ResponseWriter, r *http.Request, claims identity.Claims, allowed []string, tickets *ticketStore) {
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+// rejectCrossSite explains why a state-changing JSON request is refused, or
+// returns "". No CORS is granted: the non-simple custom header prevents a
+// foreign page from issuing a credentialed request; its preflight is rejected.
+func rejectCrossSite(r *http.Request, allowed []string) string {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	sites := r.Header.Values("Sec-Fetch-Site")
 	reason := ""
@@ -98,7 +101,12 @@ func issueConnectionTicket(w http.ResponseWriter, r *http.Request, claims identi
 	case !validOrigin(r, allowed):
 		reason = fmt.Sprintf("origin %q not allowed (host %q, allowed %q)", strings.Join(r.Header.Values("Origin"), ","), r.Host, allowed)
 	}
-	if reason != "" {
+	return reason
+}
+
+func issueConnectionTicket(w http.ResponseWriter, r *http.Request, claims identity.Claims, allowed []string, tickets *ticketStore, login string) {
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if reason := rejectCrossSite(r, allowed); reason != "" {
 		slog.Warn("terminal ticket rejected", "reason", reason)
 		http.Error(w, "连接凭据请求被拒绝: "+reason, http.StatusForbidden)
 		return
@@ -117,7 +125,7 @@ func issueConnectionTicket(w http.ResponseWriter, r *http.Request, claims identi
 		http.Error(w, "连接凭据请求无效: "+reason, http.StatusBadRequest)
 		return
 	}
-	token, err := tickets.issue(claims, input.Origin, opaque, time.Now())
+	token, err := tickets.issue(claims, input.Origin, opaque, login, time.Now())
 	if err != nil {
 		http.Error(w, "连接请求过多，请稍后重试", http.StatusTooManyRequests)
 		return

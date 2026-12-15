@@ -2,16 +2,19 @@
 set -euo pipefail
 task_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 task_arch="${1:-amd64}"
-case "$task_arch" in amd64 | arm64) ;; *)
-  echo 'Usage: scripts/package.sh [amd64|arm64]' >&2
+task_edition="${2:-standard}"
+case "$task_arch/$task_edition" in amd64/standard | arm64/standard | amd64/store | arm64/store) ;; *)
+  echo 'Usage: scripts/package.sh [amd64|arm64] [standard|store]' >&2
   exit 2
   ;;
 esac
+task_suffix=''
+[[ "$task_edition" == standard ]] || task_suffix="-$task_edition"
 task_manifest="$(python3 "$task_root/scripts/manifest.py" "$task_root" "$task_arch" path)"
 task_version="$(python3 "$task_root/scripts/manifest.py" "$task_root" "$task_arch" version)"
 task_appname="$(python3 "$task_root/scripts/manifest.py" "$task_root" "$task_arch" appname)"
-[[ -f "$task_root/build/fn-terminal-linux-$task_arch" ]] || {
-  echo 'Run scripts/build.sh first' >&2
+[[ -f "$task_root/build/fn-terminal-linux-$task_arch$task_suffix" ]] || {
+  echo "Run scripts/build.sh $task_arch $task_edition first" >&2
   exit 2
 }
 mkdir -p "$task_root/build"
@@ -29,7 +32,7 @@ for task_hook in "$task_root/cmd/"*; do
 done
 install -m 0644 "$task_manifest" "$task_stage/manifest"
 mkdir -p "$task_stage/app/bin"
-install -m 0755 "$task_root/build/fn-terminal-linux-$task_arch" "$task_stage/app/bin/fn-terminal"
+install -m 0755 "$task_root/build/fn-terminal-linux-$task_arch$task_suffix" "$task_stage/app/bin/fn-terminal"
 install -m 0644 "$task_root/configs/config.example.json" "$task_stage/app/config.example.json"
 # fnpack also places these declarations inside app.tgz. Stage them explicitly
 # before generating pins so the trusted list matches the actual final payload.
@@ -75,8 +78,8 @@ else
     exit 1
   }
   python3 "$task_root/scripts/check_fpk.py" "$task_appname.fpk"
-  mv -- "$task_appname.fpk" "$task_root/build/$task_appname-$task_version-$task_arch.fpk"
+  mv -- "$task_appname.fpk" "$task_root/build/$task_appname-$task_version-$task_arch$task_suffix.fpk"
   cd "$task_root"
   rmdir -- "$task_output"
-  echo "Built build/$task_appname-$task_version-$task_arch.fpk"
+  echo "Built build/$task_appname-$task_version-$task_arch$task_suffix.fpk"
 fi

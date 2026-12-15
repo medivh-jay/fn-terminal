@@ -9,6 +9,10 @@ export interface SessionEvents {
   account(maxPerUser: number): void;
   notice(message: string): void;
   exited(session: TerminalSession): void;
+  /** Store edition: a login token for this page, asking for the password if needed. */
+  login(username: string): Promise<string>;
+  /** Store edition: the server no longer accepts this token. */
+  loginExpired(token: string): void;
 }
 
 const prefix = '/app/com-medivh-terminal';
@@ -150,6 +154,7 @@ export class TerminalSession {
         username: string;
         enabled: boolean;
         max_per_user?: number;
+        login_required?: boolean;
       };
       if (!live()) return;
       this.username = me.username;
@@ -158,17 +163,42 @@ export class TerminalSession {
         this.update('closed', '尚未启用', '终端尚未启用', '请管理员在应用设置中启用终端访问。');
         return;
       }
-      this.update('connecting', '正在连接', '正在打开 Shell…', `以 ${me.username} 的身份连接`);
-      const ticketResponse = await fetch(`${prefix}/api/ws-ticket`, {
-        method: 'POST',
-        mode: 'same-origin',
-        credentials: 'same-origin',
-        redirect: 'error',
-        cache: 'no-store',
-        signal,
-        headers: { 'Content-Type': 'application/json', 'X-Fnterminal-Request': '1' },
-        body: JSON.stringify({ origin: location.origin }),
-      });
+      let ticketResponse: Response | undefined;
+      // A token can expire between panes; ask once more before giving up.
+      for (let tries = 0; tries < 2; tries++) {
+        let login = '';
+        if (me.login_required) {
+          this.update(
+            'connecting',
+            '等待登录',
+            '请先登录',
+            `输入 ${me.username} 的密码后打开 Shell`,
+          );
+          login = await this.events.login(me.username);
+          if (!live()) return;
+        }
+        this.update('connecting', '正在连接', '正在打开 Shell…', `以 ${me.username} 的身份连接`);
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Fnterminal-Request': '1',
+        };
+        if (login) headers['X-Fnterminal-Login'] = login;
+        ticketResponse = await fetch(`${prefix}/api/ws-ticket`, {
+          method: 'POST',
+          mode: 'same-origin',
+          credentials: 'same-origin',
+          redirect: 'error',
+          cache: 'no-store',
+          // Waiting for the password must not use up the request timeout.
+          signal: AbortSignal.any([this.request.signal, AbortSignal.timeout(10000)]),
+          headers,
+          body: JSON.stringify({ origin: location.origin }),
+        });
+        if (!live()) return;
+        if (!(login && ticketResponse.status === 401)) break;
+        this.events.loginExpired(login);
+      }
+      if (!ticketResponse) return;
       if (!ticketResponse.ok) {
         const body = await ticketResponse.text().catch((e: unknown) => `<读取失败: ${String(e)}>`);
         this.writeDiagnostic('ws-ticket 请求失败', [

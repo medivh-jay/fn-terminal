@@ -41,6 +41,19 @@ SHA-256 清单在打包时生成，最终 FPK 检查器会核对清单与实际 
 
 Web 服务是认证信任链的一部分：攻破它仍可能滥用辅助服务访问允许范围内的用户账号。进程拆分并不等于消除此风险。
 
+## 应用商店版
+
+飞牛应用商店不允许仅凭桌面登录态自动连接终端，因此另有“应用商店版”：打开终端后先弹出登录框，输入当前账号的系统密码，验证通过后才打开 Shell。普通版（GitHub Release、第三方源）行为不变，仍自动连接。
+
+- 版本在编译时固定：`./scripts/build.sh <amd64|arm64> store` 以 `-X main.edition=store` 生成 `build/fn-terminal-linux-<arch>-store`，`./scripts/package.sh <arch> store` 生成 `com.medivh.terminal-<版本>-<arch>-store.fpk`。配置文件无法关闭登录。`fn-terminal version` 对商店版输出 `<版本> (store)`。只重编后端时可设 `FNTERMINAL_SKIP_WEB=1` 复用已构建的页面。
+- 只能登录当前飞牛用户：用户名固定为网关传入的当前用户且不可修改，校验的是 broker 按 UID 解析出的本地账号，不能用别人的密码切换身份。
+- 密码由 root broker 调用系统的 `unix_chkpwd <用户> nonull` 校验（密码经 stdin 以 NUL 结尾传入，不进参数和环境，不写日志），跟随系统的 crypt 与 shadow 配置。验证通过后 broker 发放令牌；之后每个新会话的 Hello 都必须带有效令牌，由 broker 自己校验，因此即使 Web 服务被攻破，没有密码也无法打开 Shell。`/api/ws-ticket` 会先请 broker 检查令牌，失效时返回 `401 login_required`，页面随即重新弹出登录框。
+- 每页登录一次：令牌只保存在页面内存，同一页面的所有标签与分屏共用；刷新或关闭页面需重新登录。令牌 30 分钟未用于打开新会话或签发满 12 小时即失效，每账号最多 16 个；supervisor 重启后全部失效。
+- 防暴力破解：每次失败约延迟 1 秒；同一账号 5 分钟内连续失败 5 次锁定 5 分钟（返回 `429` 与 `Retry-After`）；同时最多 2 个校验进程。日志只记录 UID 与成败（`terminal login` / `terminal login failed` / `terminal login locked`）。
+- 本地调试：开发模式非 root，无法调用 `unix_chkpwd`。商店版开发服务用 `--login-password` 指定一个仅本地有效的测试密码：`./build/fn-terminal-linux-amd64-store dev --login-password test`。
+
+Release 工作流同时构建并签名四个包；`SHA256SUMS` 包含全部四个，第三方源 `fnpack.json` 只引用普通版。提交应用商店时上传 `-store` 包。
+
 ## 会话行为
 
 - 默认每用户最多 4 条、应用总计 32 条会话，限制在辅助服务执行。

@@ -5,6 +5,7 @@ import { PaneLayout, type Pane, type SplitDirection } from './layout';
 import { TerminalContextMenu } from './context-menu';
 import { copySelection, isCopyShortcut, pasteInto } from './clipboard';
 import { closeApplication } from './application';
+import { createLoginGate } from './login';
 import {
   themes,
   themeStorageKey,
@@ -153,6 +154,9 @@ function fromTarget(target: EventTarget | null): { tab: Tab; pane: Pane<PaneView
     if (pane) return { tab, pane };
   }
 }
+// One login per page, shared by every tab and split pane (store edition only).
+const loginGate = createLoginGate('/app/com-medivh-terminal');
+
 function createPane(): { value: PaneView; element: HTMLDivElement } {
   const number = nextSessionNumber++;
   const element = document.createElement('div');
@@ -169,6 +173,8 @@ function createPane(): { value: PaneView; element: HTMLDivElement } {
         refresh();
       },
       notice,
+      login: (username) => loginGate.token(username),
+      loginExpired: (token) => loginGate.invalidate(token),
       exited: (session) => {
         const owner = locate(session);
         if (!owner) return;

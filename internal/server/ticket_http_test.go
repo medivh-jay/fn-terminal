@@ -75,7 +75,7 @@ func TestAutomaticLANAndFNIDConnectionsWithRewrittenHost(t *testing.T) {
 			c := config.Defaults()
 			c.Enabled = true
 			peers := make(chan net.Conn, 1)
-			h := New(Options{Config: c, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size) (net.Conn, error) {
+			h := New(Options{Config: c, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error) {
 				local, peer := net.Pipe()
 				peers <- peer
 				return local, nil
@@ -124,7 +124,7 @@ func TestRejectedTicketDoesNotReachBrokerOrLeakItsSecret(t *testing.T) {
 	var logs bytes.Buffer
 	c := config.Defaults()
 	c.Enabled = true
-	h := New(Options{Config: c, Development: true, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Connect: func(context.Context, identity.Claims, terminal.Size) (net.Conn, error) {
+	h := New(Options{Config: c, Development: true, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Connect: func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error) {
 		t.Fatal("rejected ticket reached broker")
 		return nil, nil
 	}})
@@ -159,7 +159,7 @@ func TestOpaqueOriginFromIOSAppWebView(t *testing.T) {
 			c := config.Defaults()
 			c.Enabled = true
 			peers := make(chan net.Conn, 1)
-			h := New(Options{Config: c, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size) (net.Conn, error) {
+			h := New(Options{Config: c, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error) {
 				local, peer := net.Pipe()
 				peers <- peer
 				return local, nil

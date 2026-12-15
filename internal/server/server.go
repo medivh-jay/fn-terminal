@@ -43,13 +43,18 @@ var expiryNotices = map[string]string{
 //go:embed static
 var assets embed.FS
 
-type Connector func(context.Context, identity.Claims, terminal.Size) (net.Conn, error)
+type Connector func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error)
 type Options struct {
 	Config      config.Config
 	AppUID      uint32
 	Development bool
 	Connect     Connector
 	Logger      *slog.Logger
+	// RequireLogin is the store edition: a session opens only after the user
+	// enters their account password, verified by Login in the root broker.
+	RequireLogin bool
+	Login        LoginFunc
+	CheckLogin   CheckLoginFunc
 }
 
 func New(o Options) http.Handler {
@@ -71,7 +76,7 @@ func New(o Options) http.Handler {
 			return
 		}
 		method := "GET"
-		if r.URL.Path == Prefix+"/api/ws-ticket" {
+		if r.URL.Path == Prefix+"/api/ws-ticket" || r.URL.Path == Prefix+"/api/login" {
 			method = "POST"
 		}
 		if r.Method != method {
@@ -104,23 +109,35 @@ func New(o Options) http.Handler {
 				http.Error(w, "终端尚未由管理员启用", 403)
 				return
 			}
-			issueConnectionTicket(w, r, c, o.Config.AllowedOrigins, tickets)
+			login, ok := checkTicketLogin(w, r, c, o)
+			if !ok {
+				return
+			}
+			issueConnectionTicket(w, r, c, o.Config.AllowedOrigins, tickets, login)
+		case Prefix + "/api/login":
+			if !o.Config.Enabled {
+				http.Error(w, "终端尚未由管理员启用", 403)
+				return
+			}
+			serveLogin(w, r, c, o, logger)
 		case Prefix + "/api/me":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(struct {
 				identity.Claims
-				Enabled     bool `json:"enabled"`
-				Development bool `json:"development"`
-				IdleSeconds int  `json:"idle_seconds"`
-				MaxSeconds  int  `json:"max_seconds"`
-				MaxPerUser  int  `json:"max_per_user"`
-			}{c, o.Config.Enabled, o.Development, o.Config.IdleSeconds, o.Config.MaxSeconds, o.Config.MaxPerUser})
+				Enabled       bool `json:"enabled"`
+				Development   bool `json:"development"`
+				LoginRequired bool `json:"login_required"`
+				IdleSeconds   int  `json:"idle_seconds"`
+				MaxSeconds    int  `json:"max_seconds"`
+				MaxPerUser    int  `json:"max_per_user"`
+			}{c, o.Config.Enabled, o.Development, o.RequireLogin, o.Config.IdleSeconds, o.Config.MaxSeconds, o.Config.MaxPerUser})
 		case Prefix + "/ws":
 			if !o.Config.Enabled {
 				http.Error(w, "终端尚未由管理员启用", 403)
 				return
 			}
-			if !tickets.consume(requestTicket(r), c, r.Header.Get("Origin"), time.Now()) {
+			login, ok := tickets.consume(requestTicket(r), c, r.Header.Get("Origin"), time.Now())
+			if !ok {
 				logger.Warn("terminal websocket rejected", "stage", "ticket", "uid", c.UID)
 				http.Error(w, "连接凭据无效或已过期，请重新连接", 403)
 				return
@@ -129,7 +146,7 @@ func New(o Options) http.Handler {
 				http.Error(w, "终端服务不可用", 503)
 				return
 			}
-			serveWS(w, r, c, o.Connect, logger)
+			serveWS(w, r, c, o.Connect, login, logger)
 		case "/", Prefix:
 			http.Redirect(w, r, Prefix+"/", http.StatusTemporaryRedirect)
 		default:
@@ -252,8 +269,8 @@ func keepAlive(ctx context.Context, ws *websocket.Conn, interval, timeout time.D
 		}
 	}
 }
-func serveWS(w http.ResponseWriter, r *http.Request, c identity.Claims, connect Connector, logger *slog.Logger) {
-	conn, e := connect(r.Context(), c, terminal.Size{Rows: 24, Cols: 80})
+func serveWS(w http.ResponseWriter, r *http.Request, c identity.Claims, connect Connector, login string, logger *slog.Logger) {
+	conn, e := connect(r.Context(), c, terminal.Size{Rows: 24, Cols: 80}, login)
 	if e != nil {
 		logger.Warn("terminal websocket failed", "stage", "broker", "uid", c.UID, "error", e)
 		http.Error(w, "无法创建终端：请检查启用状态、账号权限或会话上限", 503)

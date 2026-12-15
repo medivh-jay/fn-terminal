@@ -22,16 +22,104 @@ import (
 type Hello struct {
 	Claims identity.Claims `json:"claims"`
 	Size   terminal.Size   `json:"size"`
+	// Login is the store edition's token from a successful password login.
+	Login string `json:"login,omitempty"`
+}
+type LoginRequest struct {
+	Claims   identity.Claims `json:"claims"`
+	Password string          `json:"password"`
+}
+type CheckRequest struct {
+	Claims identity.Claims `json:"claims"`
+	Login  string          `json:"login"`
+}
+type LoginResult struct {
+	Token string `json:"token"`
+}
+type Failure struct {
+	Message    string `json:"message"`
+	Code       string `json:"code,omitempty"`
+	RetryAfter int    `json:"retry_after,omitempty"`
 }
 type Server struct {
 	Config      config.Config
 	PeerUID     uint32
 	Development bool
 	quota       *terminal.Quota
+	logins      *logins
 }
 
 func New(c config.Config, peerUID uint32) *Server {
 	return &Server{Config: c, PeerUID: peerUID, quota: terminal.NewQuota(c.MaxPerUser, c.MaxTotal)}
+}
+
+// RequirePassword makes every new session present a token obtained by
+// verifying the account password (the store edition).
+func (s *Server) RequirePassword(verify PasswordVerifier) *Server {
+	s.logins = newLogins(verify)
+	return s
+}
+
+// resolve maps gateway claims to the local account the policy allows.
+func (s *Server) resolve(c identity.Claims) (identity.Account, error) {
+	policy := identity.Policy{MinUID: s.Config.MinUID, DeniedUID: s.PeerUID, AllowedUsers: s.Config.AllowedUsers}
+	if s.Development {
+		if c.UID != uint32(os.Geteuid()) {
+			return identity.Account{}, errors.New("development broker serves only its own user")
+		}
+		policy.DeniedUID = 0
+	}
+	return identity.Resolve(c, policy)
+}
+
+func writeFailure(c net.Conn, f Failure) {
+	b, _ := json.Marshal(f)
+	_ = wire.Write(c, wire.Failure, b)
+}
+
+func (s *Server) handleLogin(ctx context.Context, c net.Conn, b []byte) {
+	var r LoginRequest
+	if s.logins == nil || decode(b, &r) != nil || !s.Config.Enabled {
+		writeFailure(c, Failure{Message: "无法登录：终端未启用或请求无效"})
+		return
+	}
+	a, e := s.resolve(r.Claims)
+	if e != nil {
+		writeFailure(c, Failure{Message: "此系统账号未获准使用交互式终端"})
+		return
+	}
+	// Verification may take a second; keep the request alive for it.
+	_ = c.SetDeadline(time.Now().Add(loginCheckLimit + loginFailDelay + 5*time.Second))
+	token, wait, e := s.logins.login(ctx, a.UID, a.Username, r.Password)
+	switch {
+	case errors.Is(e, ErrLoginLocked):
+		slog.Warn("terminal login locked", "uid", a.UID)
+		writeFailure(c, Failure{Message: "密码错误次数过多，请稍后再试", Code: wire.CodeLoginLocked, RetryAfter: int(wait.Seconds()) + 1})
+	case errors.Is(e, ErrLoginInvalid):
+		slog.Warn("terminal login failed", "uid", a.UID)
+		writeFailure(c, Failure{Message: "密码错误", Code: wire.CodeLoginInvalid})
+	case e != nil:
+		slog.Warn("terminal login unavailable", "uid", a.UID, "error", e)
+		writeFailure(c, Failure{Message: "暂时无法验证密码，请稍后再试"})
+	default:
+		slog.Info("terminal login", "uid", a.UID)
+		out, _ := json.Marshal(LoginResult{Token: token})
+		_ = wire.Write(c, wire.Ready, out)
+	}
+}
+
+func (s *Server) handleCheck(c net.Conn, b []byte) {
+	var r CheckRequest
+	if s.logins == nil || decode(b, &r) != nil {
+		writeFailure(c, Failure{Message: "请求无效"})
+		return
+	}
+	a, e := s.resolve(r.Claims)
+	if e != nil || !s.logins.valid(r.Login, a.UID, false) {
+		writeFailure(c, Failure{Message: "请先登录", Code: wire.CodeLoginRequired})
+		return
+	}
+	_ = wire.Write(c, wire.Ready, []byte("{}"))
 }
 func decode(b []byte, v any) error {
 	if len(b) > 2048 {
@@ -105,28 +193,35 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 	}
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	kind, b, e := wire.Read(c)
-	if e != nil || kind != wire.Hello {
+	if e != nil {
+		return
+	}
+	switch kind {
+	case wire.Login:
+		s.handleLogin(parent, c, b)
+		return
+	case wire.Check:
+		s.handleCheck(c, b)
+		return
+	case wire.Hello:
+	default:
 		return
 	}
 	fail := func() {
-		_ = wire.Write(c, wire.Failure, []byte(`{"message":"无法创建终端：请检查账号、启用状态或会话上限"}`))
+		writeFailure(c, Failure{Message: "无法创建终端：请检查账号、启用状态或会话上限"})
 	}
 	var h Hello
 	if decode(b, &h) != nil || !s.Config.Enabled || !h.Size.Valid() {
 		fail()
 		return
 	}
-	policy := identity.Policy{MinUID: s.Config.MinUID, DeniedUID: s.PeerUID, AllowedUsers: s.Config.AllowedUsers}
-	if s.Development {
-		if h.Claims.UID != uint32(os.Geteuid()) {
-			fail()
-			return
-		}
-		policy.DeniedUID = 0
-	}
-	a, e := identity.Resolve(h.Claims, policy)
+	a, e := s.resolve(h.Claims)
 	if e != nil {
 		fail()
+		return
+	}
+	if s.logins != nil && !s.logins.valid(h.Login, a.UID, true) {
+		writeFailure(c, Failure{Message: "请先登录", Code: wire.CodeLoginRequired})
 		return
 	}
 	release, e := s.quota.Acquire(a.UID)
@@ -257,8 +352,59 @@ func shellExitReason(ctx context.Context, done <-chan struct{}) string {
 	return "session_end"
 }
 
+// LoginError carries the broker's explanation of a refused login or session.
+type LoginError struct{ Failure }
+
+func (e *LoginError) Error() string        { return e.Message }
+func (e *LoginError) LoginCode() string    { return e.Code }
+func (e *LoginError) LoginRetryAfter() int { return e.RetryAfter }
+
+// request sends one control frame and reads the single reply.
+func request(ctx context.Context, path string, kind byte, payload any, timeout time.Duration) ([]byte, error) {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	conn, e := d.DialContext(ctx, "unix", path)
+	if e != nil {
+		return nil, e
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	b, _ := json.Marshal(payload)
+	if e = wire.Write(conn, kind, b); e != nil {
+		return nil, e
+	}
+	k, reply, e := wire.Read(conn)
+	if e != nil {
+		return nil, e
+	}
+	if k != wire.Ready {
+		var f Failure
+		_ = json.Unmarshal(reply, &f)
+		return nil, &LoginError{f}
+	}
+	return reply, nil
+}
+
+// Login verifies the account password in the broker and returns a session token.
+func Login(ctx context.Context, path string, c identity.Claims, password string) (string, error) {
+	reply, e := request(ctx, path, wire.Login, LoginRequest{Claims: c, Password: password}, loginCheckLimit+loginFailDelay+10*time.Second)
+	if e != nil {
+		return "", e
+	}
+	var r LoginResult
+	if e = json.Unmarshal(reply, &r); e != nil || r.Token == "" {
+		return "", errors.New("invalid login reply")
+	}
+	return r.Token, nil
+}
+
+// CheckLogin reports nil when token is a live login for the claims' account.
+func CheckLogin(ctx context.Context, path string, c identity.Claims, token string) error {
+	_, e := request(ctx, path, wire.Check, CheckRequest{Claims: c, Login: token}, 5*time.Second)
+	return e
+}
+
 // Dial completes the bounded handshake before returning a stream owned by one user.
-func Dial(ctx context.Context, path string, c identity.Claims, size terminal.Size) (net.Conn, error) {
+func Dial(ctx context.Context, path string, c identity.Claims, size terminal.Size, login string) (net.Conn, error) {
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, e := d.DialContext(ctx, "unix", path)
 	if e != nil {
@@ -271,15 +417,19 @@ func Dial(ctx context.Context, path string, c identity.Claims, size terminal.Siz
 		}
 	}()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	b, _ := json.Marshal(Hello{Claims: c, Size: size})
+	b, _ := json.Marshal(Hello{Claims: c, Size: size, Login: login})
 	if e = wire.Write(conn, wire.Hello, b); e != nil {
 		return nil, e
 	}
-	k, _, e := wire.Read(conn)
+	k, reply, e := wire.Read(conn)
 	if e != nil {
 		return nil, e
 	}
 	if k != wire.Ready {
+		var f Failure
+		if json.Unmarshal(reply, &f) == nil && f.Code == wire.CodeLoginRequired {
+			return nil, &LoginError{f}
+		}
 		return nil, errors.New("terminal access denied or session limit reached")
 	}
 	_ = conn.SetDeadline(time.Time{})

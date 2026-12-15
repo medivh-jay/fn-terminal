@@ -35,7 +35,7 @@ func TestWebSocketExitReasonsAreAllowlisted(t *testing.T) {
 			cfg := config.Defaults()
 			cfg.Enabled = true
 			peers := make(chan net.Conn, 1)
-			h := New(Options{Config: cfg, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size) (net.Conn, error) {
+			h := New(Options{Config: cfg, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error) {
 				local, peer := net.Pipe()
 				peers <- peer
 				return local, nil
@@ -114,7 +114,7 @@ func TestGatewayRewrittenHostRequiresExactConfiguredOrigin(t *testing.T) {
 			c.Enabled = true
 			c.AllowedOrigins = tc.allowed
 			peers := make(chan net.Conn, 1)
-			h := New(Options{Config: c, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size) (net.Conn, error) {
+			h := New(Options{Config: c, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error) {
 				local, peer := net.Pipe()
 				peers <- peer
 				return local, nil
@@ -160,8 +160,8 @@ func TestBrokerConnectionFailureIsLoggedWithoutLeakingToResponse(t *testing.T) {
 	c := config.Defaults()
 	c.Enabled = true
 	path := filepath.Join(t.TempDir(), "missing.sock")
-	h := New(Options{Config: c, Development: true, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Connect: func(ctx context.Context, cl identity.Claims, s terminal.Size) (net.Conn, error) {
-		return broker.Dial(ctx, path, cl, s)
+	h := New(Options{Config: c, Development: true, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Connect: func(ctx context.Context, cl identity.Claims, s terminal.Size, login string) (net.Conn, error) {
+		return broker.Dial(ctx, path, cl, s, login)
 	}})
 	r := httptest.NewRequest("GET", "http://localhost/app/com-medivh-terminal/ws", nil)
 	r.Header.Set("Origin", "http://localhost")
@@ -182,7 +182,7 @@ func TestBrokerConnectionFailureIsLoggedWithoutLeakingToResponse(t *testing.T) {
 func TestProductionRejectsMissingIdentityAndCrossOriginBeforeConnecting(t *testing.T) {
 	c := config.Defaults()
 	c.Enabled = true
-	h := New(Options{Config: c, AppUID: 2000, Connect: func(context.Context, identity.Claims, terminal.Size) (net.Conn, error) {
+	h := New(Options{Config: c, AppUID: 2000, Connect: func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error) {
 		t.Fatal("unauthorized request reached broker")
 		return nil, nil
 	}})
@@ -234,8 +234,8 @@ func TestRealWebSocketRoundTripAndInvalidControl(t *testing.T) {
 	b := broker.New(c, uint32(os.Getuid()))
 	b.Development = true
 	go b.Serve(ctx, l)
-	h := New(Options{Config: c, Development: true, Connect: func(ctx context.Context, cl identity.Claims, s terminal.Size) (net.Conn, error) {
-		return broker.Dial(ctx, path, cl, s)
+	h := New(Options{Config: c, Development: true, Connect: func(ctx context.Context, cl identity.Claims, s terminal.Size, login string) (net.Conn, error) {
+		return broker.Dial(ctx, path, cl, s, login)
 	}})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -296,7 +296,7 @@ func TestExpiredSessionExplainsDisconnectInTerminal(t *testing.T) {
 			cfg := config.Defaults()
 			cfg.Enabled = true
 			peers := make(chan net.Conn, 1)
-			h := New(Options{Config: cfg, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size) (net.Conn, error) {
+			h := New(Options{Config: cfg, Development: true, Connect: func(context.Context, identity.Claims, terminal.Size, string) (net.Conn, error) {
 				local, peer := net.Pipe()
 				peers <- peer
 				return local, nil

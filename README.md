@@ -2,6 +2,8 @@
 
 在浏览器里打开 NAS 的命令行。
 
+> **安装包说明**：文件名带 `-store` 后缀的是**应用商店版本**（如 `com.medivh.terminal-<版本>-amd64-store.fpk`），打开终端后需输入当前账号的系统密码登录才能连接；不带后缀的是普通版本，从飞牛桌面打开即自动连接。
+
 从飞牛桌面启动，即可以当前登录账号进入 Shell。用标签页切换任务，用分屏同时查看多个会话，也可以选择自己喜欢的终端主题。
 
 ![终端：多标签与松绿主题](docs/screenshots/overview.png)
@@ -29,7 +31,7 @@ _截图来自本地演示环境，展示应用实际界面。_
 
 ## 安装使用
 
-1. 在本仓库的 [Releases](https://github.com/medivh-jay/fn-terminal/releases) 页面下载对应 NAS 架构的 `.fpk`：x86 设备选择 `amd64`，ARM 设备选择 `arm64`。
+1. 在本仓库的 [Releases](https://github.com/medivh-jay/fn-terminal/releases) 页面下载对应 NAS 架构的 `.fpk`：x86 设备选择 `amd64`，ARM 设备选择 `arm64`。文件名不带 `-store` 的是普通版本，带 `-store` 的是应用商店版本。
 2. 打开飞牛 **应用中心 → 手动安装**，选择下载的安装包。
 3. 在安装或应用设置向导中启用“终端访问”，然后从飞牛桌面打开“终端”。
 

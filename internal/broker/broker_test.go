@@ -55,7 +55,7 @@ func TestBrokerRejectsDisabledAndForgedAccount(t *testing.T) {
 			c.Enabled = enabled
 			s := New(c, uint32(os.Getuid()))
 			go s.Serve(ctx, l)
-			_, e = Dial(ctx, p, identity.Claims{UID: uint32(os.Getuid()), Username: "definitely-not-this-account"}, terminal.Size{Rows: 24, Cols: 80})
+			_, e = Dial(ctx, p, identity.Claims{UID: uint32(os.Getuid()), Username: "definitely-not-this-account"}, terminal.Size{Rows: 24, Cols: 80}, "")
 			if e == nil {
 				t.Fatal("accepted disabled/forged account")
 			}
@@ -81,7 +81,7 @@ func TestBrokerRealSessionAndDisconnectCleanup(t *testing.T) {
 	s := New(c, uint32(os.Getuid()))
 	s.Development = true
 	go s.Serve(ctx, l)
-	conn, e := Dial(ctx, p, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80})
+	conn, e := Dial(ctx, p, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80}, "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -113,7 +113,7 @@ func TestBrokerRealSessionAndDisconnectCleanup(t *testing.T) {
 	conn.Close()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		next, e := Dial(ctx, p, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80})
+		next, e := Dial(ctx, p, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80}, "")
 		if e == nil {
 			next.Close()
 			break
@@ -160,7 +160,7 @@ func TestShellExitReleasesSessionEvenWithInheritedSlave(t *testing.T) {
 	s.Development = true
 	go s.Serve(ctx, l)
 	cl := identity.Claims{UID: a.UID, Username: a.Username}
-	conn, e := Dial(ctx, path, cl, terminal.Size{Rows: 24, Cols: 80})
+	conn, e := Dial(ctx, path, cl, terminal.Size{Rows: 24, Cols: 80}, "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -205,7 +205,7 @@ func TestShellExitReleasesSessionEvenWithInheritedSlave(t *testing.T) {
 	conn.Close()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		next, e := Dial(ctx, path, cl, terminal.Size{Rows: 24, Cols: 80})
+		next, e := Dial(ctx, path, cl, terminal.Size{Rows: 24, Cols: 80}, "")
 		if e == nil {
 			next.Close()
 			break
@@ -237,7 +237,7 @@ func TestBrokerReportsRealShellExit(t *testing.T) {
 			s := New(cfg, uint32(os.Getuid()))
 			s.Development = true
 			go s.Serve(ctx, listener)
-			conn, err := Dial(ctx, path, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80})
+			conn, err := Dial(ctx, path, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -340,7 +340,7 @@ func TestBrokerReportsIdleExpiryBeforeClosing(t *testing.T) {
 	s := New(c, uint32(os.Getuid()))
 	s.Development = true
 	go s.Serve(ctx, l)
-	conn, e := Dial(ctx, p, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80})
+	conn, e := Dial(ctx, p, identity.Claims{UID: a.UID, Username: a.Username}, terminal.Size{Rows: 24, Cols: 80}, "")
 	if e != nil {
 		t.Fatal(e)
 	}
