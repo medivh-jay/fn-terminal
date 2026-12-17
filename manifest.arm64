@@ -1,5 +1,5 @@
 appname=com.medivh.terminal
-version=0.1.19
+version=0.1.20
 display_name=终端
 desc=以当前 NAS 本地用户身份打开交互式终端。首次使用需管理员启用。
 source=thirdparty
@@ -14,4 +14,4 @@ ctl_stop=true
 checkport=false
 micro_app=true
 disable_authorization_path=true
-changelog=新增应用商店版本（安装包文件名带 -store）：打开终端后需输入当前账号的系统密码登录才能连接，同一页面的标签与分屏共用一次登录；GitHub Release 安装包使用开发者证书签名。
+changelog=应用商店版不再使用 root：服务以应用用户运行，登录密码由系统 su 校验，每个终端经 su 切换到当前账号打开；普通版行为不变。
