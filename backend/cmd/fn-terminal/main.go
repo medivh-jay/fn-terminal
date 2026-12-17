@@ -30,7 +30,8 @@ import (
 var version = "dev"
 
 // edition is set at build time. "store" (the fnOS app store build) requires the
-// user's account password before any shell opens; the default opens directly.
+// user's account password before any shell opens and runs without root (the
+// "serve" mode); the default opens directly under a root supervisor.
 var edition = ""
 
 func storeEdition() bool { return edition == "store" }
@@ -58,7 +59,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: fn-terminal dev|supervise|version")
+		return errors.New("usage: fn-terminal dev|supervise|serve|version")
 	}
 	if args[0] == "version" {
 		if storeEdition() {
@@ -74,9 +75,17 @@ func run(args []string) error {
 	case "dev":
 		return development(ctx, args[1:])
 	case "supervise":
+		if storeEdition() {
+			return errors.New("the store edition runs with serve, without root")
+		}
 		return supervise(ctx, args[1:])
 	case "web":
+		if storeEdition() {
+			return errors.New("the store edition runs with serve, without root")
+		}
 		return web(ctx, args[1:])
+	case "serve":
+		return serve(ctx, args[1:])
 	case "configure":
 		return configure(args[1:])
 	default:
@@ -86,7 +95,7 @@ func run(args []string) error {
 func development(ctx context.Context, args []string) error {
 	f := flag.NewFlagSet("dev", flag.ContinueOnError)
 	address := f.String("listen", "127.0.0.1:8088", "loopback listen address")
-	// Without root the broker cannot run unix_chkpwd, so the store edition's
+	// Development runs as the developer, without su, so the store edition's
 	// login page is exercised locally against this password instead.
 	devPassword := f.String("login-password", "", "store edition only: password the development login accepts")
 	if e := f.Parse(args); e != nil {
@@ -127,7 +136,7 @@ func development(ctx context.Context, args []string) error {
 	b.Development = true
 	if storeEdition() {
 		want := *devPassword
-		b.RequirePassword(func(_ context.Context, _ string, password string) error {
+		b.RequirePassword(func(_ context.Context, _ identity.Account, password string) error {
 			if want == "" || subtle.ConstantTimeCompare([]byte(password), []byte(want)) != 1 {
 				return broker.ErrLoginInvalid
 			}
@@ -291,9 +300,6 @@ func supervise(ctx context.Context, args []string) error {
 	defer cancel()
 	brokerDone := make(chan error, 1)
 	brokerServer := broker.New(c, account.UID)
-	if storeEdition() {
-		brokerServer.RequirePassword(broker.SystemPasswordVerifier)
-	}
 	go func() { brokerDone <- brokerServer.Serve(childCtx, b) }()
 	command := exec.Command(exe, "web", "--broker-socket", *path)
 	command.ExtraFiles = []*os.File{fd, configRead}
@@ -392,7 +398,8 @@ func listenProtected(path string, uid, gid int, mode os.FileMode) (*net.UnixList
 }
 
 func configure(args []string) error {
-	if os.Geteuid() != 0 {
+	// The store edition's lifecycle runs as the package user that owns its config.
+	if os.Geteuid() != 0 && !storeEdition() {
 		return errors.New("configuration changes require the root lifecycle")
 	}
 	f := flag.NewFlagSet("configure", flag.ContinueOnError)
@@ -405,9 +412,129 @@ func configure(args []string) error {
 	if *enabled != "true" && *enabled != "false" {
 		return errors.New("enabled must be true or false")
 	}
-	resolved, e := launch.SecurePath(*path)
+	resolved, e := configPath(*path)
 	if e != nil {
 		return e
 	}
 	return config.SetAccess(resolved, *enabled == "true", *automaticOrigins)
+}
+
+// configPath validates the config file: root-owned for the standard edition,
+// or the package user's own file for the store edition.
+func configPath(path string) (string, error) {
+	if storeEdition() && os.Geteuid() != 0 {
+		return launch.OwnedFile(path, uint32(os.Geteuid()))
+	}
+	return launch.SecurePath(path)
+}
+
+// serve runs the store edition: one process, as the package user, with the
+// broker inside it. Shells are opened through the system's su with the
+// account password from the login page, so nothing here runs as root.
+func serve(ctx context.Context, args []string) error {
+	if !storeEdition() {
+		return errors.New("serve is the store edition's run mode; use supervise")
+	}
+	uid := uint32(os.Geteuid())
+	if uid == 0 {
+		return errors.New("the store edition must not run as root")
+	}
+	f := flag.NewFlagSet("serve", flag.ContinueOnError)
+	cfg := f.String("config", "", "package user's config")
+	gateway := f.String("gateway-socket", "", "gateway socket path")
+	if e := f.Parse(args); e != nil {
+		return e
+	}
+	if *cfg == "" || *gateway == "" || !filepath.IsAbs(*gateway) {
+		return errors.New("config and an absolute gateway socket path are required")
+	}
+	resolved, e := configPath(*cfg)
+	if e != nil {
+		return e
+	}
+	c, e := config.Load(resolved)
+	if e != nil {
+		return e
+	}
+	lock, e := lockOwned(*gateway+".lock", uid)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	g, e := listenOwned(*gateway, uid)
+	if e != nil {
+		return e
+	}
+	defer g.Close()
+	// The broker socket is private to this process's user.
+	dir, e := os.MkdirTemp("", "fnterminal-broker-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "broker.sock")
+	b, e := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if e != nil {
+		return e
+	}
+	defer b.Close()
+	if e = os.Chmod(path, 0600); e != nil {
+		return e
+	}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	brokerDone := make(chan error, 1)
+	go func() { brokerDone <- broker.New(c, uid).SwitchUser().Serve(child, b) }()
+	slog.Info("store terminal started", "uid", uid, "version", version)
+	e = serveHTTP(child, g, withLogin(server.Options{Config: c, AppUID: uid, Connect: connector(path)}, path))
+	cancel()
+	b.Close()
+	select {
+	case <-brokerDone:
+	case <-time.After(4 * time.Second):
+	}
+	return e
+}
+
+// lockOwned keeps a second store service from taking over the gateway socket.
+func lockOwned(path string, uid uint32) (*os.File, error) {
+	fd, e := unix.Open(path, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if _, e = launch.OwnedFile(path, uid); e != nil {
+		f.Close()
+		return nil, e
+	}
+	if e = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); e != nil {
+		f.Close()
+		return nil, errors.New("another terminal service is already running")
+	}
+	return f, nil
+}
+
+// listenOwned replaces a stale socket of this user and listens on path. The
+// fnOS gateway connects as root, so nobody else needs access.
+func listenOwned(path string, uid uint32) (*net.UnixListener, error) {
+	if info, e := os.Lstat(path); e == nil {
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != uid || info.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("refusing to replace a file that is not this service's socket: %s", path)
+		}
+		if e = os.Remove(path); e != nil {
+			return nil, e
+		}
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	}
+	l, e := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if e != nil {
+		return nil, e
+	}
+	if e = os.Chmod(path, 0600); e != nil {
+		l.Close()
+		return nil, e
+	}
+	return l, nil
 }

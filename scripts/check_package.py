@@ -9,6 +9,9 @@ import sys
 from manifest import read_manifest
 
 p = pathlib.Path(sys.argv[1])
+edition = sys.argv[2] if len(sys.argv) > 2 else "standard"
+if edition not in ("standard", "store"):
+    raise SystemExit(f"Unknown edition: {edition}")
 for name in [
     "manifest",
     "config/privilege",
@@ -51,6 +54,12 @@ for name in [
     "app/config.example.json",
 ]:
     json.loads((p / name).read_text())
+# fnOS store apps must not run their services as root.
+privilege = json.loads((p / "config/privilege").read_text())
+if privilege["defaults"]["run-as"] != {"standard": "root", "store": "package"}[edition]:
+    raise SystemExit(f"Unexpected run-as for the {edition} edition")
+if (p / "app/config/privilege").read_bytes() != (p / "config/privilege").read_bytes():
+    raise SystemExit("Payload privilege declaration differs from the package's")
 if json.loads((p / "app/config.example.json").read_text())["enabled"]:
     raise SystemExit("Terminal must be disabled before administrator opt-in")
 # fnOS routes the gateway prefix to /var/apps/{appname}/target/<gatewaySocket>.
@@ -77,5 +86,5 @@ for name, size in [("ICON.PNG", 64), ("ICON_256.PNG", 256)]:
     if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack_from(">II", png, 16) != (size, size):
         raise SystemExit(f"Invalid PNG icon: {name}")
 print(
-    f"Package checks passed: {manifest['appname']} / {manifest['platform']} / {manifest['version']}"
+    f"Package checks passed: {manifest['appname']} / {manifest['platform']} / {manifest['version']} / {edition}"
 )

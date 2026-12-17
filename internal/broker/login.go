@@ -1,23 +1,23 @@
 package broker
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
-	"os"
-	"os/exec"
+	"fn-terminal/internal/identity"
+	"fn-terminal/internal/terminal"
 	"strings"
 	"sync"
 	"time"
 )
 
 // The store edition must not open a shell from the gateway identity alone: the
-// account password is verified here, in the root broker, and every new session
-// presents the resulting token. A compromised web service therefore still
-// cannot open a shell without the password.
+// account password is verified here and every new session presents the
+// resulting token. The store edition runs without root, so the password is
+// verified by the system's su, and each token keeps it in memory until the
+// token ends: su needs it again for every new shell.
 const (
 	loginIdleTTL     = 30 * time.Minute // since the token last opened a session
 	loginMaxTTL      = 12 * time.Hour
@@ -27,7 +27,7 @@ const (
 	loginLockout     = 5 * time.Minute
 	loginFailDelay   = time.Second
 	loginCheckLimit  = 10 * time.Second
-	maxPasswordBytes = 511 // unix_chkpwd reads at most PAM_MAX_RESP_SIZE-1 bytes
+	maxPasswordBytes = 511 // PAM reads at most PAM_MAX_RESP_SIZE-1 bytes
 )
 
 var (
@@ -37,11 +37,15 @@ var (
 )
 
 // PasswordVerifier reports whether password is valid for the local account.
-type PasswordVerifier func(ctx context.Context, username, password string) error
+// It returns ErrLoginInvalid or terminal.ErrPasswordRejected for a wrong
+// password; any other error means the password could not be checked.
+type PasswordVerifier func(ctx context.Context, a identity.Account, password string) error
 
 type loginToken struct {
 	uid             uint32
 	created, usedAt time.Time
+	// password is kept only when new sessions must authenticate again.
+	password string
 }
 
 // lockout counts recent failures; they are forgotten loginLockout after the
@@ -59,6 +63,7 @@ type logins struct {
 	tokens   map[string]loginToken
 	failures map[uint32]lockout
 	checks   chan struct{}
+	keep     bool
 }
 
 func newLogins(verify PasswordVerifier) *logins {
@@ -78,7 +83,8 @@ func validPassword(p string) bool {
 
 // login verifies the password for uid's account and returns a new token. It
 // returns the lockout's remaining time with ErrLoginLocked.
-func (l *logins) login(ctx context.Context, uid uint32, username, password string) (string, time.Duration, error) {
+func (l *logins) login(ctx context.Context, a identity.Account, password string) (string, time.Duration, error) {
+	uid := a.UID
 	l.mu.Lock()
 	if f := l.failures[uid]; l.now().Before(f.until) {
 		l.mu.Unlock()
@@ -91,12 +97,15 @@ func (l *logins) login(ctx context.Context, uid uint32, username, password strin
 		return "", 0, ErrLoginBusy
 	}
 	ctx, cancel := context.WithTimeout(ctx, loginCheckLimit)
-	err := errors.New("empty password")
+	err := ErrLoginInvalid
 	if validPassword(password) {
-		err = l.verify(ctx, username, password)
+		err = l.verify(ctx, a, password)
 	}
 	cancel()
 	<-l.checks
+	if err != nil && !errors.Is(err, ErrLoginInvalid) && !errors.Is(err, terminal.ErrPasswordRejected) {
+		return "", 0, err
+	}
 	if err != nil {
 		// Slow down guessing; the lockout below bounds it.
 		time.Sleep(l.delay)
@@ -141,15 +150,25 @@ func (l *logins) login(ctx context.Context, uid uint32, username, password strin
 	if len(l.tokens) >= loginMaxTotal {
 		return "", 0, ErrLoginBusy
 	}
-	l.tokens[token] = loginToken{uid: uid, created: now, usedAt: now}
+	entry := loginToken{uid: uid, created: now, usedAt: now}
+	if l.keep {
+		entry.password = password
+	}
+	l.tokens[token] = entry
 	return token, 0, nil
 }
 
 // valid reports whether token belongs to uid and has not expired. use marks
 // it as used by a new session, which extends its idle lifetime.
 func (l *logins) valid(token string, uid uint32, use bool) bool {
+	_, ok := l.lookup(token, uid, use)
+	return ok
+}
+
+// lookup is valid, also returning the password the token keeps.
+func (l *logins) lookup(token string, uid uint32, use bool) (string, bool) {
 	if len(token) != 43 {
-		return false
+		return "", false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -158,16 +177,23 @@ func (l *logins) valid(token string, uid uint32, use bool) bool {
 	for t, v := range l.tokens {
 		if subtle.ConstantTimeCompare([]byte(t), []byte(token)) == 1 {
 			if v.uid != uid {
-				return false
+				return "", false
 			}
 			if use {
 				v.usedAt = now
 				l.tokens[t] = v
 			}
-			return true
+			return v.password, true
 		}
 	}
-	return false
+	return "", false
+}
+
+// revoke ends a token, after su refused the password it keeps.
+func (l *logins) revoke(token string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.tokens, token)
 }
 
 func (l *logins) prune(now time.Time) {
@@ -181,34 +207,4 @@ func (l *logins) prune(now time.Time) {
 			delete(l.failures, uid)
 		}
 	}
-}
-
-// Linux-PAM's helper verifies a password with the system's own crypt and
-// shadow configuration. When run by root it may check any account.
-var chkpwdPaths = []string{"/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"}
-
-// SystemPasswordVerifier checks the password with unix_chkpwd. The password is
-// written to its stdin NUL-terminated, never placed in arguments or the environment.
-func SystemPasswordVerifier(ctx context.Context, username, password string) error {
-	if os.Geteuid() != 0 {
-		return errors.New("password verification requires the root broker")
-	}
-	path := ""
-	for _, p := range chkpwdPaths {
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-			path = p
-			break
-		}
-	}
-	if path == "" {
-		return errors.New("unix_chkpwd not found")
-	}
-	cmd := exec.CommandContext(ctx, path, username, "nonull")
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
-	cmd.Dir = "/"
-	cmd.Stdin = bytes.NewReader(append([]byte(password), 0))
-	if err := cmd.Run(); err != nil {
-		return ErrLoginInvalid
-	}
-	return nil
 }

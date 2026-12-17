@@ -47,10 +47,14 @@ Web 服务是认证信任链的一部分：攻破它仍可能滥用辅助服务�
 
 - 版本在编译时固定：`./scripts/build.sh <amd64|arm64> store` 以 `-X main.edition=store` 生成 `build/fn-terminal-linux-<arch>-store`，`./scripts/package.sh <arch> store` 生成 `com.medivh.terminal-<版本>-<arch>-store.fpk`。配置文件无法关闭登录。`fn-terminal version` 对商店版输出 `<版本> (store)`。只重编后端时可设 `FNTERMINAL_SKIP_WEB=1` 复用已构建的页面。
 - 只能登录当前飞牛用户：用户名固定为网关传入的当前用户且不可修改，校验的是 broker 按 UID 解析出的本地账号，不能用别人的密码切换身份。
-- 密码由 root broker 调用系统的 `unix_chkpwd <用户> nonull` 校验（密码经 stdin 以 NUL 结尾传入，不进参数和环境，不写日志），跟随系统的 crypt 与 shadow 配置。验证通过后 broker 发放令牌；之后每个新会话的 Hello 都必须带有效令牌，由 broker 自己校验，因此即使 Web 服务被攻破，没有密码也无法打开 Shell。`/api/ws-ticket` 会先请 broker 检查令牌，失效时返回 `401 login_required`，页面随即重新弹出登录框。
-- 每页登录一次：令牌只保存在页面内存，同一页面的所有标签与分屏共用；刷新或关闭页面需重新登录。令牌 30 分钟未用于打开新会话或签发满 12 小时即失效，每账号最多 16 个；supervisor 重启后全部失效。
+- 不使用 root：飞牛应用商店不允许 `run-as=root`，也不允许 Web 服务或后台监听进程长期以 root 运行。商店版的 `config/privilege` 来自 `store/privilege`（`run-as=package`），生命周期脚本来自 `store/cmd/`（公共部分在 `store/lifecycle_common.sh`，改后执行 `python3 scripts/render_store_lifecycle.py` 嵌入各脚本）。服务以 `fn-terminal serve` 单进程运行在应用用户 `fnterminal` 下，broker 在同一进程内，通过私有临时目录中的 Socket 通信；`serve` 拒绝以 root 启动，`supervise` / `web` 在商店版中不可用。
+- 切换用户靠系统的 setuid `su`：登录时 broker 在新 PTY 中运行 `su --session-command <脚本> -- <用户>`，在 `Password:` 提示处写入密码，由系统 PAM 校验（`su` 拒绝时退出码为 1，计入失败次数；找不到 `su` 或超时则返回“暂时无法验证”，不计入）。每个新终端同样经 `su` 打开，脚本先输出一次性随机标记和实际 UID，broker 核对 UID 与登录账号一致后才把之后的输出交给用户，`su` 的提示不会显示。必须用 `--session-command` 而不是 `-c`：`-c` 会让命令在新会话中运行，Shell 失去控制终端，bash 报 `no job control in this shell`。
+- 因为每个新终端都要经 `su` 认证，令牌在有效期内把密码保存在服务进程内存中（不写盘、不写日志），令牌失效即丢弃。系统密码在此期间被修改时，`su` 拒绝旧密码，令牌随即作废并要求重新登录。没有 root 也无法向用户进程发信号，关闭会话时只能像 SSH 断线一样挂断 PTY，用户用 `nohup` 或 `setsid` 留在后台的进程不会被结束。
+- 配置文件与单实例锁文件只检查文件本身：必须是应用用户所有的普通文件，且其他用户不可写。所在目录由飞牛创建，属主为应用用户并通过 ACL 授权（权限位显示为 770/775），不按 root 版的逐级规则判断。
+- 验证通过后 broker 发放令牌；之后每个新会话的 Hello 都必须带有效令牌，由 broker 自己校验。`/api/ws-ticket` 会先请 broker 检查令牌，失效时返回 `401 login_required`，页面随即重新弹出登录框。
+- 每页登录一次：令牌只保存在页面内存，同一页面的所有标签与分屏共用；刷新或关闭页面需重新登录。令牌 30 分钟未用于打开新会话或签发满 12 小时即失效，每账号最多 16 个；服务重启后全部失效。
 - 防暴力破解：每次失败约延迟 1 秒；同一账号 5 分钟内连续失败 5 次锁定 5 分钟（返回 `429` 与 `Retry-After`）；同时最多 2 个校验进程。日志只记录 UID 与成败（`terminal login` / `terminal login failed` / `terminal login locked`）。
-- 本地调试：开发模式非 root，无法调用 `unix_chkpwd`。商店版开发服务用 `--login-password` 指定一个仅本地有效的测试密码：`./build/fn-terminal-linux-amd64-store dev --login-password test`。
+- 本地调试：开发模式以开发者本人运行，不经 `su`。商店版开发服务用 `--login-password` 指定一个仅本地有效的测试密码：`./build/fn-terminal-linux-amd64-store dev --login-password test`。
 
 Release 工作流同时构建并签名四个包；`SHA256SUMS` 包含全部四个，第三方源 `fnpack.json` 只引用普通版。提交应用商店时上传 `-store` 包。
 
@@ -117,7 +121,7 @@ Go 源码不会随生命周期 cmd 打入安装包。编译后二进制及配置
 
 统一网关路径不能直接用包名。包名 `com.medivh.terminal` 含点号，而应用中心（fnOS 1.2.1202 的 `trim_app_center`）只接受以 `/app/` 加“把包名中所有 `.` 换成 `-`”开头的 `gatewayPrefix`，即 `/app/com-medivh-terminal`；否则只在 `/var/log/trim_app_center/info.log` 记一条 `has socket prefix ... but it is not valid`，不注册路由，网关对该路径返回 `Not Found`。[app/ui/config](../app/ui/config)、服务端 `Prefix`、前端与 Vite 配置须使用同一路径，打包检查会按此规则校验。
 
-当前版本 `0.1.19`，产物为 `build/com.medivh.terminal-0.1.19-amd64.fpk`。构建脚本从静态 manifest 读取版本并写入 Go 二进制，打包文件名也读取该文件；后续发版不需要改脚本中的版本常量。`maintainer` / `distributor` 为 `medivh-jay`，开发者与发布者链接均指向 [项目仓库](https://github.com/medivh-jay/fn-terminal)。最低版本仍应按实际兼容性填写，未声明不表示兼容所有 fnOS。
+当前版本 `0.1.20`，产物为 `build/com.medivh.terminal-0.1.20-amd64.fpk`。构建脚本从静态 manifest 读取版本并写入 Go 二进制，打包文件名也读取该文件；后续发版不需要改脚本中的版本常量。`maintainer` / `distributor` 为 `medivh-jay`，开发者与发布者链接均指向 [项目仓库](https://github.com/medivh-jay/fn-terminal)。最低版本仍应按实际兼容性填写，未声明不表示兼容所有 fnOS。
 
 脚本会创建独立的 `build/fpk-amd64.*/` 打包目录，检查 ELF 架构、向导、生命周期、图标和默认禁用状态，再调用官方 fnpack。非 root 构建使用 util-linux 的 `unshare --user --map-root-user`，仅在新用户命名空间内把构建者映射为 root，以生成正确的 root 归属元数据；不需要构建机 sudo 权限。最终检查覆盖外层与 app.tgz 内层 UID/GID、生命周期权限和官方 payload checksum，避免把构建机的 UID 1000 带进特权安装包。
 
@@ -135,7 +139,7 @@ GitHub Release 工作流从仓库 Secrets 读取证书：`FNOS_DEV_KEY` 为 `dev
 
 支持 `arm64` 交叉编译及 `platform=arm` 打包；没有 ARM 真机验收记录前，不将它视为已验证平台。二进制嵌入前端资源，不依赖 NAS 上安装 Node.js 或 Go。
 
-`config/privilege` 声明 Root 生命周期，目的是运行受限监督/辅助进程并降权 Web 服务。需要向应用中心说明这项权限的用途和边界；是否允许上架以实际审核为准。
+普通版的 `config/privilege` 声明 Root 生命周期，目的是运行受限监督/辅助进程并降权 Web 服务。应用商店版不使用 root，见上文“应用商店版”。
 
 安装默认不启用终端；启用只来自管理员向导。升级保留已有配置。停止/升级/卸载先结束会话；卸载仅清理应用自己的运行文件，不改动用户主目录或用户通过 shell 创建的文件。
 
@@ -158,7 +162,7 @@ GitHub 仓库需公开且已发布至少一个 Release。`fnpack.json` 是 Relea
 上传代码后，日常发版流程：
 
 1. 编辑两份静态 manifest 的版本与更新说明，保持公共字段一致。
-2. 提交代码，推送与 manifest 相符的 `v版本号` 标签，例如 `v0.1.19`。
+2. 提交代码，推送与 manifest 相符的 `v版本号` 标签，例如 `v0.1.20`。
 3. [Release 工作流](../.github/workflows/release.yml)读取当前 GitHub 仓库名，执行构建与检查，生成 x86 / ARM FPK、`fnpack.json`、`fnpack.v2.json` 和 `SHA256SUMS`，上传完整附件后发布 Release。
 4. 在应用坏心添加上述源地址，刷新即可发现应用。升级只需继续推送新版本标签。
 
@@ -173,9 +177,9 @@ GitHub 仓库需公开且已发布至少一个 Release。`fnpack.json` 是 Relea
 ./scripts/package.sh arm64
 python3 scripts/build_source.py \
   --repository medivh-jay/fn-terminal \
-  --tag v0.1.19 \
+  --tag v0.1.20 \
   --output build/fnpack.json \
-  build/com.medivh.terminal-0.1.19-amd64.fpk build/com.medivh.terminal-0.1.19-arm64.fpk
+  build/com.medivh.terminal-0.1.20-amd64.fpk build/com.medivh.terminal-0.1.20-arm64.fpk
 ```
 
 Release 附件名要与本地 FPK 文件名一致。版本标签必须含根目录 `ICON_256.PNG`，源使用对应标签的图标直链。仓库推送、GitHub Actions 云端运行和实际商店安装尚需发布后验收。

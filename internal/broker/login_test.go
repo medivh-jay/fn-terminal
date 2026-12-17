@@ -10,12 +10,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
 
 func fixedPassword(want string) PasswordVerifier {
-	return func(_ context.Context, _ string, password string) error {
+	return func(_ context.Context, _ identity.Account, password string) error {
 		if password != want {
 			return ErrLoginInvalid
 		}
@@ -34,13 +35,13 @@ func testLogins(verify PasswordVerifier) (*logins, *time.Time) {
 func TestLoginTokenIsBoundToTheAccountAndExpires(t *testing.T) {
 	l, now := testLogins(fixedPassword("secret"))
 	ctx := context.Background()
-	if _, _, e := l.login(ctx, 1000, "alice", "wrong"); !errors.Is(e, ErrLoginInvalid) {
+	if _, _, e := l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, "wrong"); !errors.Is(e, ErrLoginInvalid) {
 		t.Fatalf("wrong password accepted: %v", e)
 	}
-	if _, _, e := l.login(ctx, 1000, "alice", ""); !errors.Is(e, ErrLoginInvalid) {
+	if _, _, e := l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, ""); !errors.Is(e, ErrLoginInvalid) {
 		t.Fatalf("empty password accepted: %v", e)
 	}
-	token, _, e := l.login(ctx, 1000, "alice", "secret")
+	token, _, e := l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, "secret")
 	if e != nil || len(token) != 43 {
 		t.Fatalf("login failed: %q %v", token, e)
 	}
@@ -59,7 +60,7 @@ func TestLoginTokenIsBoundToTheAccountAndExpires(t *testing.T) {
 	if l.valid(token, 1000, false) {
 		t.Fatal("token outlived its idle lifetime")
 	}
-	token, _, _ = l.login(ctx, 1000, "alice", "secret")
+	token, _, _ = l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, "secret")
 	created := *now
 	// Kept in use, a token still ends at its maximum lifetime.
 	for now.Sub(created)+loginIdleTTL/2 < loginMaxTTL {
@@ -78,23 +79,23 @@ func TestRepeatedFailuresLockOnlyThatAccount(t *testing.T) {
 	l, now := testLogins(fixedPassword("secret"))
 	ctx := context.Background()
 	for i := 0; i < loginMaxFailures; i++ {
-		if _, _, e := l.login(ctx, 1000, "alice", "guess"); !errors.Is(e, ErrLoginInvalid) {
+		if _, _, e := l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, "guess"); !errors.Is(e, ErrLoginInvalid) {
 			t.Fatalf("attempt %d: %v", i, e)
 		}
 	}
-	if _, wait, e := l.login(ctx, 1000, "alice", "secret"); !errors.Is(e, ErrLoginLocked) || wait <= 0 {
+	if _, wait, e := l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, "secret"); !errors.Is(e, ErrLoginLocked) || wait <= 0 {
 		t.Fatalf("locked account accepted the right password: %v %v", wait, e)
 	}
-	if _, _, e := l.login(ctx, 1001, "bob", "secret"); e != nil {
+	if _, _, e := l.login(ctx, identity.Account{UID: 1001, Username: "bob"}, "secret"); e != nil {
 		t.Fatalf("another account was locked too: %v", e)
 	}
 	*now = now.Add(loginLockout)
-	if _, _, e := l.login(ctx, 1000, "alice", "secret"); e != nil {
+	if _, _, e := l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, "secret"); e != nil {
 		t.Fatalf("lockout did not end: %v", e)
 	}
 	// Old failures are forgotten, so occasional typos never add up to a lockout.
 	for i := 0; i < loginMaxFailures*2; i++ {
-		if _, _, e := l.login(ctx, 1000, "alice", "typo"); !errors.Is(e, ErrLoginInvalid) {
+		if _, _, e := l.login(ctx, identity.Account{UID: 1000, Username: "alice"}, "typo"); !errors.Is(e, ErrLoginInvalid) {
 			t.Fatalf("spread-out failure %d: %v", i, e)
 		}
 		*now = now.Add(loginLockout)
@@ -103,10 +104,10 @@ func TestRepeatedFailuresLockOnlyThatAccount(t *testing.T) {
 
 func TestLoginTokensPerAccountAreBounded(t *testing.T) {
 	l, now := testLogins(fixedPassword("secret"))
-	first, _, _ := l.login(context.Background(), 1000, "alice", "secret")
+	first, _, _ := l.login(context.Background(), identity.Account{UID: 1000, Username: "alice"}, "secret")
 	for i := 0; i < loginMaxPerUser; i++ {
 		*now = now.Add(time.Second)
-		if _, _, e := l.login(context.Background(), 1000, "alice", "secret"); e != nil {
+		if _, _, e := l.login(context.Background(), identity.Account{UID: 1000, Username: "alice"}, "secret"); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -186,11 +187,129 @@ func TestDefaultBrokerRefusesLoginRequests(t *testing.T) {
 	}
 }
 
-func TestSystemVerifierNeedsRoot(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("running as root")
+func TestKeptPasswordFollowsItsToken(t *testing.T) {
+	l, _ := testLogins(fixedPassword("secret"))
+	ctx := context.Background()
+	alice := identity.Account{UID: 1000, Username: "alice"}
+	token, _, _ := l.login(ctx, alice, "secret")
+	if password, ok := l.lookup(token, 1000, true); !ok || password != "" {
+		t.Fatalf("password kept without switching users: %q %v", password, ok)
 	}
-	if e := SystemPasswordVerifier(context.Background(), "root", "x"); e == nil {
-		t.Fatal("unprivileged process verified a password")
+	l.keep = true
+	token, _, _ = l.login(ctx, alice, "secret")
+	if password, ok := l.lookup(token, 1000, true); !ok || password != "secret" {
+		t.Fatalf("kept password: %q %v", password, ok)
+	}
+	if password, ok := l.lookup(token, 1001, true); ok || password != "" {
+		t.Fatal("another account read the kept password")
+	}
+	l.revoke(token)
+	if l.valid(token, 1000, false) {
+		t.Fatal("revoked token still valid")
+	}
+}
+
+func TestVerifierFailureIsNotAWrongPassword(t *testing.T) {
+	broken := errors.New("su not found")
+	l, _ := testLogins(func(context.Context, identity.Account, string) error { return broken })
+	alice := identity.Account{UID: 1000, Username: "alice"}
+	for i := 0; i < loginMaxFailures+1; i++ {
+		if _, _, e := l.login(context.Background(), alice, "secret"); !errors.Is(e, broken) {
+			t.Fatalf("attempt %d: %v", i, e)
+		}
+	}
+	if len(l.failures) != 0 {
+		t.Fatal("an unavailable verifier counted towards the lockout")
+	}
+	l.verify = func(context.Context, identity.Account, string) error { return terminal.ErrPasswordRejected }
+	if _, _, e := l.login(context.Background(), alice, "secret"); !errors.Is(e, ErrLoginInvalid) {
+		t.Fatalf("su refusal: %v", e)
+	}
+}
+
+// fakeSu prompts and refuses like util-linux su, but runs the shell as the
+// current user, so the store edition's broker can run in tests.
+func fakeSu(t *testing.T, password string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "su")
+	script := "#!/bin/sh\nprintf 'Password: '\nstty -echo\nIFS= read -r answer\nstty echo\nprintf '\\n'\n" +
+		"[ \"$answer\" = '" + password + "' ] || { echo 'su: Authentication failure'; exit 1; }\n" +
+		"export HOME=/ SHELL=/bin/sh\nexec /bin/sh -c \"$2\"\n"
+	if e := os.WriteFile(path, []byte(script), 0o755); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(terminal.UseSuForTesting(path))
+}
+
+func TestSwitchUserBrokerOpensShellsThroughSu(t *testing.T) {
+	fakeSu(t, "secret")
+	p := filepath.Join(t.TempDir(), "b.sock")
+	l, e := net.ListenUnix("unix", &net.UnixAddr{Name: p, Net: "unix"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a, e := identity.Lookup(uint32(os.Getuid()))
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := config.Defaults()
+	c.Enabled = true
+	s := New(c, a.UID)
+	// Development lets the test account open its own shell.
+	s.Development = true
+	s.SwitchUser()
+	s.logins.delay = 0
+	go s.Serve(ctx, l)
+	claims := identity.Claims{UID: a.UID, Username: a.Username}
+	size := terminal.Size{Rows: 24, Cols: 80}
+
+	var refusal *LoginError
+	if _, e = Login(ctx, p, claims, "wrong"); !errors.As(e, &refusal) || refusal.Code != wire.CodeLoginInvalid {
+		t.Fatalf("su accepted a wrong password: %v", e)
+	}
+	token, e := Login(ctx, p, claims, "secret")
+	if e != nil {
+		t.Fatal(e)
+	}
+	conn, e := Dial(ctx, p, claims, size, token)
+	if e != nil {
+		t.Fatalf("shell through su refused: %v", e)
+	}
+	defer conn.Close()
+	if e = wire.Write(conn, wire.Data, []byte("printf 'UID=%s\\n' \"$(id -u)\"; exit\n")); e != nil {
+		t.Fatal(e)
+	}
+	var out []byte
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	for {
+		k, b, e := wire.Read(conn)
+		if e != nil {
+			t.Fatalf("no shell output: %v (%q)", e, out)
+		}
+		if k == wire.Data {
+			out = append(out, b...)
+		}
+		if k == wire.Exit {
+			break
+		}
+	}
+	if contains(out, []byte("Password")) || contains(out, []byte("secret")) {
+		t.Fatalf("su prompt reached the user: %q", out)
+	}
+	if !contains(out, []byte("UID="+strconv.Itoa(int(a.UID))+"\r\n")) {
+		t.Fatalf("unexpected shell output: %q", out)
+	}
+
+	// After the password changes, su refuses the kept one: the token ends and
+	// the user is asked to log in again.
+	fakeSu(t, "changed")
+	if _, e = Dial(ctx, p, claims, size, token); !errors.As(e, &refusal) || refusal.Code != wire.CodeLoginRequired {
+		t.Fatalf("stale password: %v", e)
+	}
+	if e = CheckLogin(ctx, p, claims, token); e == nil {
+		t.Fatal("token survived a refused password")
 	}
 }

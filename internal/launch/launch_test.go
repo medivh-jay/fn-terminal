@@ -38,3 +38,44 @@ func TestPackageUserCannotBeRootOrSystemUser(t *testing.T) {
 		t.Fatal("accepted missing web account")
 	}
 }
+
+func TestOwnedFileAcceptsOnlyThisUsersPrivateFile(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.json")
+	if e := os.WriteFile(p, []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := OwnedFile(p, uid); e != nil {
+		t.Fatalf("own private file rejected: %v", e)
+	}
+	// fnOS app directories may be group-writable through ACLs.
+	if e := os.Chmod(dir, 0770); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := OwnedFile(p, uid); e != nil {
+		t.Fatalf("file in an app directory rejected: %v", e)
+	}
+	if _, e := OwnedFile(p, uid+1); e == nil {
+		t.Fatal("accepted a file owned by another user")
+	}
+	if _, e := OwnedFile("config.json", uid); e == nil {
+		t.Fatal("accepted a relative path")
+	}
+	link := filepath.Join(dir, "link.json")
+	if e := os.Symlink(p, link); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := OwnedFile(link, uid); e == nil {
+		t.Fatal("accepted a symbolic link")
+	}
+	if _, e := OwnedFile(dir, uid); e == nil {
+		t.Fatal("accepted a directory")
+	}
+	if e := os.Chmod(p, 0620); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := OwnedFile(p, uid); e == nil {
+		t.Fatal("accepted a group-writable file")
+	}
+}

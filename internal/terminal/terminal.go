@@ -3,9 +3,7 @@ package terminal
 
 import (
 	"errors"
-	"fmt"
 	"fn-terminal/internal/identity"
-	"github.com/creack/pty"
 	"os"
 	"os/exec"
 	"strconv"
@@ -23,10 +21,11 @@ type Size struct {
 func (s Size) Valid() bool { return s.Rows >= 2 && s.Rows <= 500 && s.Cols >= 2 && s.Cols <= 1000 }
 
 type Session struct {
-	PTY  *os.File
-	cmd  *exec.Cmd
-	done chan struct{}
-	once sync.Once
+	PTY     *os.File
+	cmd     *exec.Cmd
+	done    chan struct{}
+	once    sync.Once
+	pending []byte
 }
 
 func Start(a identity.Account, size Size) (*Session, error) {
@@ -47,31 +46,22 @@ func Start(a identity.Account, size Size) (*Session, error) {
 	} else if a.UID != uint32(os.Geteuid()) {
 		return nil, errors.New("cannot change identity without broker privileges")
 	}
-	master, slave, err := pty.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer slave.Close()
+	var owner *identity.Account
 	if os.Geteuid() == 0 {
-		if err = slave.Chown(int(a.UID), int(a.GID)); err != nil {
-			master.Close()
-			return nil, err
-		}
+		owner = &a
 	}
-	if err = pty.Setsize(master, &pty.Winsize{Rows: size.Rows, Cols: size.Cols}); err != nil {
-		master.Close()
-		return nil, err
+	return spawn(cmd, size, owner)
+}
+
+// Read returns shell output, starting with any output read while su
+// authenticated the session.
+func (s *Session) Read(p []byte) (int, error) {
+	if len(s.pending) > 0 {
+		n := copy(p, s.pending)
+		s.pending = s.pending[n:]
+		return n, nil
 	}
-	cmd.Stdin = slave
-	cmd.Stdout = slave
-	cmd.Stderr = slave
-	if err = cmd.Start(); err != nil {
-		master.Close()
-		return nil, fmt.Errorf("start shell %q in directory %q: %w", a.Shell, cmd.Dir, err)
-	}
-	s := &Session{PTY: master, cmd: cmd, done: make(chan struct{})}
-	go func() { _ = cmd.Wait(); close(s.done) }()
-	return s, nil
+	return s.PTY.Read(p)
 }
 func (s *Session) Done() <-chan struct{} { return s.done }
 func (s *Session) PID() int              { return s.cmd.Process.Pid }
@@ -79,7 +69,7 @@ func (s *Session) Resize(size Size) error {
 	if !size.Valid() {
 		return errors.New("invalid terminal dimensions")
 	}
-	return pty.Setsize(s.PTY, &pty.Winsize{Rows: size.Rows, Cols: size.Cols})
+	return setSize(s.PTY, size)
 }
 func (s *Session) Close() {
 	s.once.Do(func() {

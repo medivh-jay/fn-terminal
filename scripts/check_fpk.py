@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import os
 import pathlib
 import re
@@ -9,6 +10,11 @@ import sys
 import tarfile
 
 path = pathlib.Path(sys.argv[1])
+# The standard edition has a root lifecycle that verifies pinned payload bytes;
+# the store edition runs entirely as the package user (run-as=package).
+edition = sys.argv[2] if len(sys.argv) > 2 else "standard"
+if edition not in ("standard", "store"):
+    raise SystemExit(f"Unknown edition: {edition}")
 with tarfile.open(path, "r:gz") as outer:
     for entry in outer.getmembers():
         if (
@@ -41,6 +47,9 @@ with tarfile.open(path, "r:gz") as outer:
             "FPK is not signed with an fnOS developer certificate "
             "(import one with `fnpack cert import` or set FNTERMINAL_FNPACK_KEY/FNTERMINAL_FNPACK_CERT)"
         )
+    run_as = json.loads(outer.extractfile("config/privilege").read())["defaults"]["run-as"]
+    if run_as != {"standard": "root", "store": "package"}[edition]:
+        raise SystemExit(f"The {edition} edition must not declare run-as={run_as}")
     payload = outer.extractfile("app.tgz").read()
     if hashlib.md5(payload).hexdigest() != manifest.get("checksum"):
         raise SystemExit("FPK payload checksum mismatch")
@@ -77,7 +86,7 @@ with tarfile.open(path, "r:gz") as outer:
                     mode,
                     str(entry.size),
                 )
-        for name in ["install_callback", "upgrade_callback"]:
+        for name in ["install_callback", "upgrade_callback"] if edition == "standard" else []:
             text = outer.extractfile("cmd/" + name).read().decode()
             block = (
                 text.split("# BEGIN PAYLOAD PINS\n", 1)[1]
@@ -97,6 +106,6 @@ with tarfile.open(path, "r:gz") as outer:
             if actual_pins != expected_pins:
                 raise SystemExit(f"Payload pins do not match final archive: {name}")
 print(
-    f"Final FPK ownership, lifecycle and checksum checks passed: {manifest['version']} / {manifest['platform']}"
+    f"Final FPK ownership, lifecycle and checksum checks passed: {manifest['version']} / {manifest['platform']} / {edition}"
     + ("" if signed else " (UNSIGNED, do not publish)")
 )

@@ -108,3 +108,27 @@ func PackageUser(name string) (identity.Account, error) {
 	}
 	return a, nil
 }
+
+// OwnedFile checks a file of the store edition, which runs as the package
+// user uid: a regular file (not a link) of uid that no other user may write.
+// Its directories are fnOS's app directories, created and permissioned by
+// App Center (possibly with ACLs), so they are not judged here.
+func OwnedFile(path string, uid uint32) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("path is not absolute: %s", path)
+	}
+	info, e := os.Lstat(path)
+	if e != nil {
+		return "", e
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	switch {
+	case !info.Mode().IsRegular():
+		return "", fmt.Errorf("not a regular file: %s", path)
+	case !ok || stat.Uid != uid:
+		return "", fmt.Errorf("file belongs to another user: %s", path)
+	case info.Mode().Perm()&0022 != 0:
+		return "", fmt.Errorf("file is writable by other users: %s", path)
+	}
+	return path, nil
+}

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# su opens every shell; without it the store edition cannot work.
+if [[ ! -u /bin/su && ! -u /usr/bin/su ]]; then
+  echo '系统缺少 su 命令，无法安装终端。' >&2
+  if [[ -n "${TRIM_TEMP_LOGFILE:-}" ]]; then echo '系统缺少 su 命令，无法安装终端。' >"$TRIM_TEMP_LOGFILE" || true; fi
+  exit 1
+fi

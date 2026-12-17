@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# BEGIN STORE LIFECYCLE COMMON
+# Shared by the store edition's lifecycle scripts; scripts/render_store_lifecycle.py
+# embeds it into each one. The store edition runs as the package user
+# (run-as=package): nothing here needs root, and the service never runs as root.
+umask 077
+lifecycle_fail() {
+  echo "$1" >&2
+  if [[ -n "${TRIM_TEMP_LOGFILE:-}" ]]; then echo "$1" >"$TRIM_TEMP_LOGFILE" || true; fi
+  exit 1
+}
+trap 'lifecycle_fail "终端应用回调 ${BASH_SOURCE[0]##*/} 失败：第 $LINENO 行，退出码 $?。"' ERR
+: "${TRIM_APPDEST:?}" "${TRIM_PKGETC:?}" "${TRIM_PKGVAR:?}" "${TRIM_USERNAME:?}"
+app_binary="$TRIM_APPDEST/bin/fn-terminal"
+app_config="$TRIM_PKGETC/config.json"
+# Runs a command as the package user. fnOS already runs these scripts as that
+# user; should one run as root anyway, drop to the package user first.
+as_app() {
+  if [[ "$(id -u)" == 0 ]]; then
+    setpriv --reuid="$TRIM_USERNAME" --regid="$(id -g -- "$TRIM_USERNAME")" --init-groups --inh-caps=-all -- "$@"
+  else
+    "$@"
+  fi
+}
+# END STORE LIFECYCLE COMMON
+pidfile="$TRIM_PKGVAR/service.pid"
+logfile="$TRIM_PKGVAR/service.log"
+is_running() {
+  [[ -f "$pidfile" && ! -L "$pidfile" ]] || return 1
+  local pid
+  read -r pid <"$pidfile" || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/cmdline" ]] || return 1
+  [[ "$(readlink -f -- "/proc/$pid/exe" 2>/dev/null)" == "$(readlink -f -- "$app_binary")" ]] || return 1
+  local -a arguments
+  mapfile -d '' -t arguments <"/proc/$pid/cmdline"
+  [[ "${arguments[1]:-}" == serve ]] || return 1
+  kill -0 "$pid" 2>/dev/null
+}
+case "${1:-}" in
+  start)
+    if is_running; then exit 0; fi
+    [[ -f "$app_config" ]] || lifecycle_fail '终端配置缺失，请重新安装应用。'
+    # Started directly (not through a shell function), so $! is the service itself.
+    serve=("$app_binary" serve --config "$app_config" --gateway-socket "$TRIM_APPDEST/app.sock")
+    if [[ "$(id -u)" == 0 ]]; then
+      setpriv --reuid="$TRIM_USERNAME" --regid="$(id -g -- "$TRIM_USERNAME")" --init-groups --inh-caps=-all -- "${serve[@]}" >>"$logfile" 2>&1 </dev/null &
+    else
+      nohup "${serve[@]}" >>"$logfile" 2>&1 </dev/null &
+    fi
+    printf '%s\n' "$!" >"$pidfile"
+    for ((try = 0; try < 20; try++)); do
+      sleep 0.1
+      is_running || break
+    done
+    if ! is_running; then
+      lifecycle_fail "终端启动失败：$(tail -n 1 -- "$logfile" 2>/dev/null | cut -c1-300)"
+    fi
+    ;;
+  stop)
+    if is_running; then
+      read -r pid <"$pidfile"
+      kill -TERM "$pid"
+      for ((try = 0; try < 100; try++)); do
+        is_running || break
+        sleep 0.1
+      done
+      if is_running; then kill -KILL "$pid" || true; fi
+    fi
+    rm -f -- "$pidfile"
+    ;;
+  status) if is_running; then exit 0; else exit 3; fi ;;
+  *) exit 1 ;;
+esac

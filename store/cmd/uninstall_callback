@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# fnOS keeps var by default; remove only this app's own runtime files.
+if [[ -n "${TRIM_PKGVAR:-}" && -d "$TRIM_PKGVAR" ]]; then
+  for file in service.log service.pid; do
+    if [[ -f "$TRIM_PKGVAR/$file" && ! -L "$TRIM_PKGVAR/$file" ]]; then rm -f -- "$TRIM_PKGVAR/$file"; fi
+  done
+fi

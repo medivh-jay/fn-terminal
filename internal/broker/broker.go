@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// switchLimit bounds opening a shell through su, which includes PAM's checks.
+const switchLimit = 20 * time.Second
+
 type Hello struct {
 	Claims identity.Claims `json:"claims"`
 	Size   terminal.Size   `json:"size"`
@@ -47,6 +50,9 @@ type Server struct {
 	Development bool
 	quota       *terminal.Quota
 	logins      *logins
+	// switchUser opens shells through su with the login's password, for a
+	// broker that runs without root.
+	switchUser bool
 }
 
 func New(c config.Config, peerUID uint32) *Server {
@@ -57,6 +63,15 @@ func New(c config.Config, peerUID uint32) *Server {
 // verifying the account password (the store edition).
 func (s *Server) RequirePassword(verify PasswordVerifier) *Server {
 	s.logins = newLogins(verify)
+	return s
+}
+
+// SwitchUser is the store edition without root: logins are checked by su,
+// and every shell is opened through su with the login's password.
+func (s *Server) SwitchUser() *Server {
+	s.RequirePassword(terminal.VerifyPassword)
+	s.logins.keep = true
+	s.switchUser = true
 	return s
 }
 
@@ -90,7 +105,7 @@ func (s *Server) handleLogin(ctx context.Context, c net.Conn, b []byte) {
 	}
 	// Verification may take a second; keep the request alive for it.
 	_ = c.SetDeadline(time.Now().Add(loginCheckLimit + loginFailDelay + 5*time.Second))
-	token, wait, e := s.logins.login(ctx, a.UID, a.Username, r.Password)
+	token, wait, e := s.logins.login(ctx, a, r.Password)
 	switch {
 	case errors.Is(e, ErrLoginLocked):
 		slog.Warn("terminal login locked", "uid", a.UID)
@@ -220,9 +235,13 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 		fail()
 		return
 	}
-	if s.logins != nil && !s.logins.valid(h.Login, a.UID, true) {
-		writeFailure(c, Failure{Message: "请先登录", Code: wire.CodeLoginRequired})
-		return
+	password := ""
+	if s.logins != nil {
+		var ok bool
+		if password, ok = s.logins.lookup(h.Login, a.UID, true); !ok {
+			writeFailure(c, Failure{Message: "请先登录", Code: wire.CodeLoginRequired})
+			return
+		}
 	}
 	release, e := s.quota.Acquire(a.UID)
 	if e != nil {
@@ -230,7 +249,20 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 		return
 	}
 	defer release()
-	sess, e := terminal.Start(a, h.Size)
+	var sess *terminal.Session
+	if s.switchUser {
+		_ = c.SetDeadline(time.Now().Add(switchLimit))
+		sess, e = terminal.StartAs(parent, a, h.Size, password)
+	} else {
+		sess, e = terminal.Start(a, h.Size)
+	}
+	if errors.Is(e, terminal.ErrPasswordRejected) {
+		// The password changed since this login; ask for it again.
+		s.logins.revoke(h.Login)
+		slog.Warn("terminal login no longer valid", "uid", a.UID)
+		writeFailure(c, Failure{Message: "密码已失效，请重新登录", Code: wire.CodeLoginRequired})
+		return
+	}
 	if e != nil {
 		slog.Warn("terminal start failed", "uid", a.UID, "error", e)
 		fail()
@@ -307,7 +339,7 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 	}()
 	buf := make([]byte, 16*1024)
 	for {
-		n, e := sess.PTY.Read(buf)
+		n, e := sess.Read(buf)
 		if n > 0 {
 			active.Touch()
 			if send(wire.Data, buf[:n]) != nil {
@@ -421,6 +453,8 @@ func Dial(ctx context.Context, path string, c identity.Claims, size terminal.Siz
 	if e = wire.Write(conn, wire.Hello, b); e != nil {
 		return nil, e
 	}
+	// A store edition broker without root opens the shell through su first.
+	_ = conn.SetDeadline(time.Now().Add(switchLimit + 5*time.Second))
 	k, reply, e := wire.Read(conn)
 	if e != nil {
 		return nil, e

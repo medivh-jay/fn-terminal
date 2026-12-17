@@ -23,7 +23,14 @@ for task_path in app config wizard ICON.PNG ICON_256.PNG; do
   cp -R "$task_root/$task_path" "$task_stage/"
 done
 mkdir -p "$task_stage/cmd"
-for task_hook in "$task_root/cmd/"*; do
+# The store edition runs as the package user with its own lifecycle scripts;
+# the standard edition keeps the root lifecycle and its payload pins.
+task_cmd="$task_root/cmd"
+if [[ "$task_edition" == store ]]; then
+  task_cmd="$task_root/store/cmd"
+  install -m 0644 "$task_root/store/privilege" "$task_stage/config/privilege"
+fi
+for task_hook in "$task_cmd/"*; do
   [[ -f "$task_hook" ]] || {
     echo "Unexpected lifecycle entry: $task_hook" >&2
     exit 2
@@ -39,9 +46,9 @@ install -m 0644 "$task_root/configs/config.example.json" "$task_stage/app/config
 mkdir -p "$task_stage/app/config"
 install -m 0644 "$task_stage/config/privilege" "$task_stage/app/config/privilege"
 install -m 0644 "$task_stage/config/resource" "$task_stage/app/config/resource"
-python3 "$task_root/scripts/render_payload_pins.py" "$task_stage"
+[[ "$task_edition" == store ]] || python3 "$task_root/scripts/render_payload_pins.py" "$task_stage"
 chmod 0755 "$task_stage/cmd/"*
-python3 "$task_root/scripts/check_package.py" "$task_stage"
+python3 "$task_root/scripts/check_package.py" "$task_stage" "$task_edition"
 if [[ "${FNTERMINAL_STAGE_ONLY:-0}" == 1 ]]; then
   echo "Validated package directory: $task_stage (no FPK built)"
 else
@@ -77,7 +84,7 @@ else
     echo 'fnpack did not produce an FPK; inspect its validation errors above' >&2
     exit 1
   }
-  python3 "$task_root/scripts/check_fpk.py" "$task_appname.fpk"
+  python3 "$task_root/scripts/check_fpk.py" "$task_appname.fpk" "$task_edition"
   mv -- "$task_appname.fpk" "$task_root/build/$task_appname-$task_version-$task_arch$task_suffix.fpk"
   cd "$task_root"
   rmdir -- "$task_output"
