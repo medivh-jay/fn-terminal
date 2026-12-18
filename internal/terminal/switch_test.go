@@ -69,7 +69,7 @@ func currentAccount(t *testing.T) identity.Account {
 func TestStartAsOpensShellOnlyAfterPassword(t *testing.T) {
 	fakeSu(t, "")
 	a := currentAccount(t)
-	s, err := StartAs(context.Background(), a, Size{Rows: 31, Cols: 97}, "correct horse")
+	s, err := StartAs(context.Background(), a, Size{Rows: 31, Cols: 97}, "correct horse", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestStartAsOpensShellOnlyAfterPassword(t *testing.T) {
 
 func TestStartAsRejectsWrongPassword(t *testing.T) {
 	fakeSu(t, "")
-	_, err := StartAs(context.Background(), currentAccount(t), Size{Rows: 24, Cols: 80}, "wrong")
+	_, err := StartAs(context.Background(), currentAccount(t), Size{Rows: 24, Cols: 80}, "wrong", "")
 	if !errors.Is(err, ErrPasswordRejected) {
 		t.Fatalf("wrong password: err = %v", err)
 	}
@@ -127,7 +127,7 @@ func TestVerifyPassword(t *testing.T) {
 
 func TestStartAsRefusesUnexpectedAccount(t *testing.T) {
 	fakeSu(t, "4242")
-	_, err := StartAs(context.Background(), currentAccount(t), Size{Rows: 24, Cols: 80}, "correct horse")
+	_, err := StartAs(context.Background(), currentAccount(t), Size{Rows: 24, Cols: 80}, "correct horse", "")
 	if err == nil || errors.Is(err, ErrPasswordRejected) || !strings.Contains(err.Error(), "4242") {
 		t.Fatalf("shell under another uid was accepted: err = %v", err)
 	}
@@ -145,7 +145,7 @@ func TestStartAsGivesUpWhenSuHangs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := StartAs(ctx, currentAccount(t), Size{Rows: 24, Cols: 80}, "correct horse")
+	_, err := StartAs(ctx, currentAccount(t), Size{Rows: 24, Cols: 80}, "correct horse", "")
 	if err == nil || time.Since(start) > 4*time.Second {
 		t.Fatalf("hung su: err = %v after %v", err, time.Since(start))
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fn-terminal/internal/config"
 	"fn-terminal/internal/identity"
+	"fn-terminal/internal/startup"
 	"fn-terminal/internal/terminal"
 	"fn-terminal/internal/wire"
 	"golang.org/x/sys/unix"
@@ -53,6 +54,8 @@ type Server struct {
 	// switchUser opens shells through su with the login's password, for a
 	// broker that runs without root.
 	switchUser bool
+	// Startup holds each user's startup script; nil runs none.
+	Startup *startup.Store
 }
 
 func New(c config.Config, peerUID uint32) *Server {
@@ -136,8 +139,9 @@ func (s *Server) handleCheck(c net.Conn, b []byte) {
 	}
 	_ = wire.Write(c, wire.Ready, []byte("{}"))
 }
-func decode(b []byte, v any) error {
-	if len(b) > 2048 {
+func decode(b []byte, v any) error { return decodeLimit(b, v, 2048) }
+func decodeLimit(b []byte, v any, limit int) error {
+	if len(b) > limit {
 		return errors.New("control message too large")
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
@@ -218,6 +222,9 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 	case wire.Check:
 		s.handleCheck(c, b)
 		return
+	case wire.Startup:
+		s.handleStartup(c, b)
+		return
 	case wire.Hello:
 	default:
 		return
@@ -249,12 +256,13 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 		return
 	}
 	defer release()
+	script := s.startupScript(a)
 	var sess *terminal.Session
 	if s.switchUser {
 		_ = c.SetDeadline(time.Now().Add(switchLimit))
-		sess, e = terminal.StartAs(parent, a, h.Size, password)
+		sess, e = terminal.StartAs(parent, a, h.Size, password, script)
 	} else {
-		sess, e = terminal.Start(a, h.Size)
+		sess, e = terminal.Start(a, h.Size, script)
 	}
 	if errors.Is(e, terminal.ErrPasswordRejected) {
 		// The password changed since this login; ask for it again.
@@ -400,7 +408,10 @@ func request(ctx context.Context, path string, kind byte, payload any, timeout t
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	b, _ := json.Marshal(payload)
+	b, e := encode(payload)
+	if e != nil {
+		return nil, e
+	}
 	if e = wire.Write(conn, kind, b); e != nil {
 		return nil, e
 	}

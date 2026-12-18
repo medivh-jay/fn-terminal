@@ -18,6 +18,8 @@ const (
 	// single Ready or Failure frame.
 	Login
 	Check
+	// Startup reads or saves the caller's startup script.
+	Startup
 	MaxPayload = 32 * 1024
 )
 
@@ -34,13 +36,16 @@ const (
 	CodeLoginLocked   = "login_locked"
 )
 
+// CodeInvalidScript reports a startup script that cannot be saved.
+const CodeInvalidScript = "invalid_script"
+
 func Read(r io.Reader) (byte, []byte, error) {
 	var h [5]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return 0, nil, err
 	}
 	n := binary.BigEndian.Uint32(h[1:])
-	if h[0] < Hello || h[0] > Check || n > MaxPayload {
+	if h[0] < Hello || h[0] > Startup || n > MaxPayload {
 		return 0, nil, errors.New("invalid frame")
 	}
 	b := make([]byte, int(n))
@@ -48,7 +53,7 @@ func Read(r io.Reader) (byte, []byte, error) {
 	return h[0], b, err
 }
 func Write(w io.Writer, kind byte, b []byte) error {
-	if kind < Hello || kind > Check || len(b) > MaxPayload {
+	if kind < Hello || kind > Startup || len(b) > MaxPayload {
 		return errors.New("invalid frame")
 	}
 	var h [5]byte

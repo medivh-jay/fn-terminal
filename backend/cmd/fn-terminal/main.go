@@ -13,6 +13,7 @@ import (
 	"fn-terminal/internal/identity"
 	"fn-terminal/internal/launch"
 	"fn-terminal/internal/server"
+	"fn-terminal/internal/startup"
 	"fn-terminal/internal/terminal"
 	"log/slog"
 	"net"
@@ -36,8 +37,12 @@ var edition = ""
 
 func storeEdition() bool { return edition == "store" }
 
-// withLogin adds the store edition's password login, routed to the broker.
-func withLogin(o server.Options, path string) server.Options {
+// withBroker routes the startup script setting, and the store edition's
+// password login, to the broker.
+func withBroker(o server.Options, path string) server.Options {
+	o.Startup = func(ctx context.Context, c identity.Claims, login string, script *string) (any, error) {
+		return broker.Startup(ctx, path, c, login, script)
+	}
 	if !storeEdition() {
 		return o
 	}
@@ -134,6 +139,7 @@ func development(ctx context.Context, args []string) error {
 	defer cancel()
 	b := broker.New(c, account.UID)
 	b.Development = true
+	b.Startup = startup.NewStore(filepath.Join(dir, "startup"))
 	if storeEdition() {
 		want := *devPassword
 		b.RequirePassword(func(_ context.Context, _ identity.Account, password string) error {
@@ -150,7 +156,7 @@ func development(ctx context.Context, args []string) error {
 		return e
 	}
 	slog.Info("development terminal listening", "url", "http://"+*address+server.Prefix+"/", "uid", account.UID)
-	e = serveHTTP(child, listener, withLogin(server.Options{Config: c, Development: true, Connect: connector(path)}, path))
+	e = serveHTTP(child, listener, withBroker(server.Options{Config: c, Development: true, Connect: connector(path)}, path))
 	cancel()
 	l.Close()
 	<-done
@@ -217,7 +223,7 @@ func web(ctx context.Context, args []string) error {
 	if _, ok := l.(*net.UnixListener); !ok {
 		return errors.New("gateway listener must be a Unix socket")
 	}
-	return serveHTTP(ctx, l, withLogin(server.Options{Config: c, AppUID: uint32(os.Geteuid()), Connect: connector(*path)}, *path))
+	return serveHTTP(ctx, l, withBroker(server.Options{Config: c, AppUID: uint32(os.Geteuid()), Connect: connector(*path)}, *path))
 }
 func supervise(ctx context.Context, args []string) error {
 	if os.Geteuid() != 0 {
@@ -300,6 +306,7 @@ func supervise(ctx context.Context, args []string) error {
 	defer cancel()
 	brokerDone := make(chan error, 1)
 	brokerServer := broker.New(c, account.UID)
+	brokerServer.Startup = startupStore(configPath)
 	go func() { brokerDone <- brokerServer.Serve(childCtx, b) }()
 	command := exec.Command(exe, "web", "--broker-socket", *path)
 	command.ExtraFiles = []*os.File{fd, configRead}
@@ -419,6 +426,12 @@ func configure(args []string) error {
 	return config.SetAccess(resolved, *enabled == "true", *automaticOrigins)
 }
 
+// startupStore keeps users' startup scripts next to the config, in the app
+// directory fnOS preserves across upgrades.
+func startupStore(config string) *startup.Store {
+	return startup.NewStore(filepath.Join(filepath.Dir(config), "startup"))
+}
+
 // configPath validates the config file: root-owned for the standard edition,
 // or the package user's own file for the store edition.
 func configPath(path string) (string, error) {
@@ -484,9 +497,11 @@ func serve(ctx context.Context, args []string) error {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	brokerDone := make(chan error, 1)
-	go func() { brokerDone <- broker.New(c, uid).SwitchUser().Serve(child, b) }()
+	brokerServer := broker.New(c, uid).SwitchUser()
+	brokerServer.Startup = startupStore(resolved)
+	go func() { brokerDone <- brokerServer.Serve(child, b) }()
 	slog.Info("store terminal started", "uid", uid, "version", version)
-	e = serveHTTP(child, g, withLogin(server.Options{Config: c, AppUID: uid, Connect: connector(path)}, path))
+	e = serveHTTP(child, g, withBroker(server.Options{Config: c, AppUID: uid, Connect: connector(path)}, path))
 	cancel()
 	b.Close()
 	select {

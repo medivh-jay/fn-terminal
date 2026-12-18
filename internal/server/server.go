@@ -55,6 +55,8 @@ type Options struct {
 	RequireLogin bool
 	Login        LoginFunc
 	CheckLogin   CheckLoginFunc
+	// Startup reads and saves the caller's startup script.
+	Startup StartupFunc
 }
 
 func New(o Options) http.Handler {
@@ -78,6 +80,9 @@ func New(o Options) http.Handler {
 		method := "GET"
 		if r.URL.Path == Prefix+"/api/ws-ticket" || r.URL.Path == Prefix+"/api/login" {
 			method = "POST"
+		}
+		if r.URL.Path == Prefix+"/api/startup" && r.Method == "POST" {
+			method = "POST" // saves; GET reads
 		}
 		if r.Method != method {
 			w.Header().Set("Allow", method)
@@ -120,6 +125,12 @@ func New(o Options) http.Handler {
 				return
 			}
 			serveLogin(w, r, c, o, logger)
+		case Prefix + "/api/startup":
+			if !o.Config.Enabled {
+				http.Error(w, "终端尚未由管理员启用", 403)
+				return
+			}
+			serveStartup(w, r, c, o, logger)
 		case Prefix + "/api/me":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(struct {

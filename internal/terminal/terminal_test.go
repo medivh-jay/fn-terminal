@@ -24,7 +24,7 @@ func TestShellStartsWhenAccountHomeIsMissing(t *testing.T) {
 	}
 	a.Shell = "/bin/sh"
 	a.Home = filepath.Join(t.TempDir(), "missing-home")
-	s, err := Start(a, Size{Rows: 24, Cols: 80})
+	s, err := Start(a, Size{Rows: 24, Cols: 80}, "")
 	if err != nil {
 		t.Fatalf("missing home prevented shell startup: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestRealShellUnicodeSizeAndExit(t *testing.T) {
 		t.Fatal(e)
 	}
 	a.Shell = "/bin/sh"
-	s, e := Start(a, Size{Rows: 37, Cols: 111})
+	s, e := Start(a, Size{Rows: 37, Cols: 111}, "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -85,7 +85,7 @@ func TestCloseKillsShellProcessGroup(t *testing.T) {
 		t.Fatal(e)
 	}
 	a.Shell = "/bin/sh"
-	s, e := Start(a, Size{Rows: 24, Cols: 80})
+	s, e := Start(a, Size{Rows: 24, Cols: 80}, "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -108,7 +108,7 @@ func TestCloseEscalatesWhenShellIgnoresHangup(t *testing.T) {
 		t.Fatal(e)
 	}
 	a.Shell = "/bin/sh"
-	s, e := Start(a, Size{Rows: 24, Cols: 80})
+	s, e := Start(a, Size{Rows: 24, Cols: 80}, "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -214,7 +214,7 @@ func TestCloseKillsHangupIgnoringJobInSeparateProcessGroup(t *testing.T) {
 		t.Fatal(e)
 	}
 	a.Shell = "/bin/bash"
-	s, e := Start(a, Size{Rows: 24, Cols: 80})
+	s, e := Start(a, Size{Rows: 24, Cols: 80}, "")
 	if e != nil {
 		t.Fatal(e)
 	}

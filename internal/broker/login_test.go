@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fn-terminal/internal/config"
 	"fn-terminal/internal/identity"
+	"fn-terminal/internal/startup"
 	"fn-terminal/internal/terminal"
 	"fn-terminal/internal/wire"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -261,6 +263,7 @@ func TestSwitchUserBrokerOpensShellsThroughSu(t *testing.T) {
 	// Development lets the test account open its own shell.
 	s.Development = true
 	s.SwitchUser()
+	s.Startup = startup.NewStore(filepath.Join(t.TempDir(), "startup"))
 	s.logins.delay = 0
 	go s.Serve(ctx, l)
 	claims := identity.Claims{UID: a.UID, Username: a.Username}
@@ -272,6 +275,29 @@ func TestSwitchUserBrokerOpensShellsThroughSu(t *testing.T) {
 	}
 	token, e := Login(ctx, p, claims, "secret")
 	if e != nil {
+		t.Fatal(e)
+	}
+	// Without the password nobody may read or plant a startup script.
+	script := "echo planted\n"
+	if _, e = Startup(ctx, p, claims, "", &script); !errors.As(e, &refusal) || refusal.Code != wire.CodeLoginRequired {
+		t.Fatalf("startup script saved without a login: %v", e)
+	}
+	if r, e := Startup(ctx, p, claims, token, nil); e != nil || r.Customized || r.Script != startup.Default {
+		t.Fatalf("initial startup script: %+v %v", r, e)
+	}
+	script = "echo \"it's STARTED\"\n"
+	if r, e := Startup(ctx, p, claims, token, &script); e != nil || !r.Customized || r.Script != script {
+		t.Fatalf("saved startup script: %+v %v", r, e)
+	}
+	big := strings.Repeat("<", startup.MaxBytes)
+	if r, e := Startup(ctx, p, claims, token, &big); e != nil || r.Script != big {
+		t.Fatalf("largest startup script: %v", e)
+	}
+	big += "<"
+	if _, e = Startup(ctx, p, claims, token, &big); !errors.As(e, &refusal) || refusal.Code != wire.CodeInvalidScript {
+		t.Fatalf("oversized startup script: %v", e)
+	}
+	if _, e = Startup(ctx, p, claims, token, &script); e != nil {
 		t.Fatal(e)
 	}
 	conn, e := Dial(ctx, p, claims, size, token)
@@ -298,6 +324,9 @@ func TestSwitchUserBrokerOpensShellsThroughSu(t *testing.T) {
 	}
 	if contains(out, []byte("Password")) || contains(out, []byte("secret")) {
 		t.Fatalf("su prompt reached the user: %q", out)
+	}
+	if !contains(out, []byte("it's STARTED\r\n")) {
+		t.Fatalf("startup script did not run: %q", out)
 	}
 	if !contains(out, []byte("UID="+strconv.Itoa(int(a.UID))+"\r\n")) {
 		t.Fatalf("unexpected shell output: %q", out)

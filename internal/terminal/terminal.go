@@ -28,11 +28,16 @@ type Session struct {
 	pending []byte
 }
 
-func Start(a identity.Account, size Size) (*Session, error) {
+// Start opens the account's login shell, after running the startup script when
+// it is not empty.
+func Start(a identity.Account, size Size, startup string) (*Session, error) {
 	if !size.Valid() || a.UID == 0 {
 		return nil, errors.New("invalid terminal account or size")
 	}
 	cmd := exec.Command(a.Shell, "-l")
+	if hasStartup(startup) {
+		cmd = exec.Command("/bin/sh", "-c", startupWrapper)
+	}
 	cmd.Dir = a.Home
 	// fnOS accounts can retain a passwd home that has never been created.
 	// Keep HOME and the account identity intact while starting in a usable cwd.
@@ -40,6 +45,9 @@ func Start(a identity.Account, size Size) (*Session, error) {
 		cmd.Dir = "/"
 	}
 	cmd.Env = []string{"HOME=" + a.Home, "USER=" + a.Username, "LOGNAME=" + a.Username, "SHELL=" + a.Shell, "TERM=xterm-256color", "COLORTERM=truecolor", "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin", "LANG=C.UTF-8"}
+	if hasStartup(startup) {
+		cmd.Env = append(cmd.Env, startupEnv+"="+startup)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Pdeathsig: syscall.SIGKILL}
 	if os.Geteuid() == 0 {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: a.Groups}

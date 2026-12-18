@@ -6,6 +6,7 @@ import { TerminalContextMenu } from './context-menu';
 import { copySelection, isCopyShortcut, pasteInto } from './clipboard';
 import { closeApplication } from './application';
 import { createLoginGate } from './login';
+import { createSettingsDialog } from './settings';
 import {
   themes,
   themeStorageKey,
@@ -156,6 +157,9 @@ function fromTarget(target: EventTarget | null): { tab: Tab; pane: Pane<PaneView
 }
 // One login per page, shared by every tab and split pane (store edition only).
 const loginGate = createLoginGate('/app/com-medivh-terminal');
+const settings = createSettingsDialog('/app/com-medivh-terminal', loginGate, notice, () =>
+  activeSession()?.focus(),
+);
 
 function createPane(): { value: PaneView; element: HTMLDivElement } {
   const number = nextSessionNumber++;
@@ -166,7 +170,7 @@ function createPane(): { value: PaneView; element: HTMLDivElement } {
     number,
     element,
     {
-      canFocus: () => !menu.isOpen,
+      canFocus: () => !menu.isOpen && !settings.isOpen,
       changed: () => refresh(),
       account: (limit) => {
         if (Number.isInteger(limit) && limit >= 1 && limit <= 32) maxSessions = limit;
@@ -441,6 +445,7 @@ el('paste').addEventListener('click', () => {
   const session = activeSession();
   if (session) pasteInto(session, notice);
 });
+el('settings').addEventListener('click', () => settings.open());
 el('fullscreen').addEventListener('click', () => {
   const change = document.fullscreenElement
     ? document.exitFullscreen()

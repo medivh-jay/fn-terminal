@@ -45,15 +45,19 @@ func findSu() (string, error) {
 }
 
 // StartAs opens the account's login shell through su, authenticated with
-// password. The returned session starts after su's prompt, so the user only
-// sees their own shell.
-func StartAs(ctx context.Context, a identity.Account, size Size, password string) (*Session, error) {
+// password, after running the startup script when it is not empty. The returned
+// session starts after su's prompt, so the user only sees their own shell.
+func StartAs(ctx context.Context, a identity.Account, size Size, password, startup string) (*Session, error) {
 	if !size.Valid() {
 		return nil, errors.New("invalid terminal size")
 	}
 	// Start in the home directory when the account can enter it; fnOS accounts
 	// can keep a passwd home that was never created.
-	return switchUser(ctx, a, size, password, `cd -- "$HOME" 2>/dev/null || cd /; exec "$SHELL" -l`)
+	script := `cd -- "$HOME" 2>/dev/null || cd /; `
+	if !hasStartup(startup) {
+		return switchUser(ctx, a, size, password, script+`exec "$SHELL" -l`)
+	}
+	return switchUser(ctx, a, size, password, script+"exec /bin/sh -c "+shellQuote(startupWrapper), startupEnv+"="+startup)
 }
 
 // VerifyPassword checks the account password the same way StartAs does,
@@ -67,7 +71,7 @@ func VerifyPassword(ctx context.Context, a identity.Account, password string) er
 	return nil
 }
 
-func switchUser(ctx context.Context, a identity.Account, size Size, password, script string) (*Session, error) {
+func switchUser(ctx context.Context, a identity.Account, size Size, password, script string, env ...string) (*Session, error) {
 	if a.UID == 0 || a.Username == "" || password == "" || strings.ContainsAny(password, "\x00\r\n") {
 		return nil, ErrPasswordRejected
 	}
@@ -92,6 +96,7 @@ func switchUser(ctx context.Context, a identity.Account, size Size, password, sc
 	cmd := exec.Command(su, "--session-command", ready, "--", a.Username)
 	cmd.Dir = "/"
 	cmd.Env = []string{"TERM=xterm-256color", "COLORTERM=truecolor", "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin", "LANG=C.UTF-8"}
+	cmd.Env = append(cmd.Env, env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	s, err := spawn(cmd, size, nil)
 	if err != nil {
