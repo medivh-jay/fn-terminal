@@ -1,5 +1,5 @@
 appname=com.medivh.terminal
-version=0.1.21
+version=0.1.22
 display_name=终端
 desc=以当前 NAS 本地用户身份打开交互式终端。首次使用需管理员启用。
 source=thirdparty
@@ -14,4 +14,4 @@ ctl_stop=true
 checkport=false
 micro_app=true
 disable_authorization_path=true
-changelog=新增启动脚本设置：打开终端后默认显示 Logo 与系统信息（IP、CPU、内存、启动时间等），每个用户可在工具栏“设置”中修改、关闭或恢复默认；应用商店版需先登录才能查看和修改。
+changelog=应用商店版不再保存终端密码：密码只在登录时校验一次，之后由以该用户身份运行的进程打开终端；最后一个终端关闭后登录随即结束，再开终端需重新输入密码。登录框不再触发浏览器保存密码，应用商店版不再包含启动脚本功能。
