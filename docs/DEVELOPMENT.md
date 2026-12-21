@@ -48,13 +48,14 @@ Web 服务是认证信任链的一部分：攻破它仍可能滥用辅助服务�
 - 版本在编译时固定：`./scripts/build.sh <amd64|arm64> store` 以 `-X main.edition=store` 生成 `build/fn-terminal-linux-<arch>-store`，`./scripts/package.sh <arch> store` 生成 `com.medivh.terminal-<版本>-<arch>-store.fpk`。配置文件无法关闭登录。`fn-terminal version` 对商店版输出 `<版本> (store)`。只重编后端时可设 `FNTERMINAL_SKIP_WEB=1` 复用已构建的页面。
 - 只能登录当前飞牛用户：用户名固定为网关传入的当前用户且不可修改，校验的是 broker 按 UID 解析出的本地账号，不能用别人的密码切换身份。
 - 不使用 root：飞牛应用商店不允许 `run-as=root`，也不允许 Web 服务或后台监听进程长期以 root 运行。商店版的 `config/privilege` 来自 `store/privilege`（`run-as=package`），生命周期脚本来自 `store/cmd/`（公共部分在 `store/lifecycle_common.sh`，改后执行 `python3 scripts/render_store_lifecycle.py` 嵌入各脚本）。服务以 `fn-terminal serve` 单进程运行在应用用户 `fnterminal` 下，broker 在同一进程内，通过私有临时目录中的 Socket 通信；`serve` 拒绝以 root 启动，`supervise` / `web` 在商店版中不可用。
-- 切换用户靠系统的 setuid `su`：登录时 broker 在新 PTY 中运行 `su --session-command <脚本> -- <用户>`，在 `Password:` 提示处写入密码，由系统 PAM 校验（`su` 拒绝时退出码为 1，计入失败次数；找不到 `su` 或超时则返回“暂时无法验证”，不计入）。每个新终端同样经 `su` 打开，脚本先输出一次性随机标记和实际 UID，broker 核对 UID 与登录账号一致后才把之后的输出交给用户，`su` 的提示不会显示。必须用 `--session-command` 而不是 `-c`：`-c` 会让命令在新会话中运行，Shell 失去控制终端，bash 报 `no job control in this shell`。
-- 因为每个新终端都要经 `su` 认证，令牌在有效期内把密码保存在服务进程内存中（不写盘、不写日志），令牌失效即丢弃。系统密码在此期间被修改时，`su` 拒绝旧密码，令牌随即作废并要求重新登录。没有 root 也无法向用户进程发信号，关闭会话时只能像 SSH 断线一样挂断 PTY，用户用 `nohup` 或 `setsid` 留在后台的进程不会被结束。
+- 切换用户靠系统的 setuid `su`：登录时 broker 在新 PTY 中运行 `su --session-command <脚本> -- <用户>`，在 `Password:` 提示处写入密码，由系统 PAM 校验（`su` 拒绝时退出码为 1，计入失败次数；找不到 `su` 或超时则返回“暂时无法验证”，不计入）。`su` 运行的脚本先输出一次性随机标记和实际 UID，broker 核对 UID 与登录账号一致后才继续，`su` 的提示不会显示。必须用 `--session-command` 而不是 `-c`：`-c` 会让命令在新会话中运行，Shell 失去控制终端，bash 报 `no job control in this shell`。
+- 不保存密码（应用商店审核要求不得记住宿主机终端密码）：密码只在登录时交给 `su` 一次，随即丢弃，不写盘、不写日志、不留在内存的令牌里。`su` 通过后执行的是 `fn-terminal agent`，以该用户身份常驻，与服务之间是 `su` 原样传下的一对 Unix socket（描述符 3，`SOCK_SEQPACKET`）。这次登录的每个新终端都由 agent 以用户身份创建 PTY 与登录 Shell，再经 `SCM_RIGHTS` 把 PTY 交回服务；关闭终端时由 agent 结束该终端的进程组，所以没有 root 也能清理 Shell，包括忽略 `SIGHUP` 的作业（主动 `setsid` 脱离会话的进程除外）。这次登录的最后一个终端关闭（含 Shell 退出、关闭页面、刷新和断线）后，登录立即作废、agent 随即退出，之后再开终端需要重新输入密码；登录后 1 分钟内一个终端都没打开也会作废。令牌持有 agent 而不是密码：令牌失效、被挤出或撤销后 agent 不再开新终端，在已打开的终端全部结束后退出；服务停止时 socket 关闭，agent 结束全部终端后退出。agent 意外退出时令牌随之作废，页面重新要求登录。每个 agent 是一个进程，因此商店版每账号最多保留 4 个登录、总计 64 个，超出时最早的登录退役。
+- 登录框刻意不是登录表单：没有 `<form>`、没有用户名输入框、密码框 `autocomplete="off"`，发送后立即清空，浏览器不会提示保存或自动填入密码。
 - 配置文件与单实例锁文件只检查文件本身：必须是应用用户所有的普通文件，且其他用户不可写。所在目录由飞牛创建，属主为应用用户并通过 ACL 授权（权限位显示为 770/775），不按 root 版的逐级规则判断。
 - 验证通过后 broker 发放令牌；之后每个新会话的 Hello 都必须带有效令牌，由 broker 自己校验。`/api/ws-ticket` 会先请 broker 检查令牌，失效时返回 `401 login_required`，页面随即重新弹出登录框。
-- 每页登录一次：令牌只保存在页面内存，同一页面的所有标签与分屏共用；刷新或关闭页面需重新登录。令牌 30 分钟未用于打开新会话或签发满 12 小时即失效，每账号最多 16 个；服务重启后全部失效。
+- 每页登录一次：令牌只保存在页面内存，同一页面的所有标签与分屏共用；刷新或关闭页面需重新登录。令牌 30 分钟未用于打开新会话或签发满 12 小时即失效，普通开发模式每账号最多 16 个，商店版见上；服务重启后全部失效。
 - 防暴力破解：每次失败约延迟 1 秒；同一账号 5 分钟内连续失败 5 次锁定 5 分钟（返回 `429` 与 `Retry-After`）；同时最多 2 个校验进程。日志只记录 UID 与成败（`terminal login` / `terminal login failed` / `terminal login locked`）。
-- 本地调试：开发模式以开发者本人运行，不经 `su`。商店版开发服务用 `--login-password` 指定一个仅本地有效的测试密码：`./build/fn-terminal-linux-amd64-store dev --login-password test`。
+- 本地调试：开发模式以开发者本人运行，不经 `su`，也不启动 agent。商店版开发服务用 `--login-password` 指定一个仅本地有效的测试密码：`./build/fn-terminal-linux-amd64-store dev --login-password test`。
 
 Release 工作流同时构建并签名四个包；`SHA256SUMS` 包含全部四个，第三方源 `fnpack.json` 只引用普通版。提交应用商店时上传 `-store` 包。
 
@@ -73,10 +74,11 @@ Release 工作流同时构建并签名四个包；`SHA256SUMS` 包含全部四�
 
 ## 启动脚本
 
+- 仅普通版提供：应用商店版不包含启动脚本，没有“设置”按钮和 `/api/startup` 接口，`/api/me` 的 `startup_script` 为 `false`。
 - 每个用户可在页面“设置”中编辑启动脚本，最大 8 KB。会话打开时，broker 以该用户身份在同一 PTY 中先用 Bash 子进程执行脚本，再 `exec` 登录 Shell；脚本报错、`exit` 或被 Ctrl+C 中断都不影响 Shell 打开，`cd`、`export`、`alias` 也不会带入 Shell。脚本经环境变量传入，不出现在进程参数中。
 - 默认脚本是 `internal/startup/default.sh`（编译进二进制）。未修改过的用户没有存储文件，升级后跟随新版默认脚本；保存空脚本表示关闭。
 - 自定义脚本由 broker 保存在 `config.json` 同级的 `startup/<uid>.json`（目录 0700、文件 0600），文件内记录用户名，UID 被其他账号重用时不会执行旧脚本。开发模式保存在临时目录，退出即清除。
-- 接口为 `GET` / `POST /api/startup`，只能读写当前用户自己的脚本，保存请求与连接凭据使用相同的跨站检查。商店版读写都要求有效的登录令牌，防止只有桌面登录态的人预先植入命令。
+- 接口为 `GET` / `POST /api/startup`，只能读写当前用户自己的脚本，保存请求与连接凭据使用相同的跨站检查。
 
 ## 配置
 

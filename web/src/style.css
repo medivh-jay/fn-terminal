@@ -609,8 +609,9 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
-.login-card input[readonly] {
-  color: var(--subtle);
+.login-user {
+  color: var(--fg);
+  font-weight: 600;
 }
 .login-card input:focus-visible {
   outline: 2px solid var(--accent);
@@ -625,7 +626,7 @@ button:disabled {
 .login-error:empty {
   min-height: 0;
 }
-.login-card button[type='submit'] {
+.login-card .login-submit {
   height: 36px;
   font-size: 14px;
   color: var(--bg);

@@ -172,8 +172,9 @@ function createPane(): { value: PaneView; element: HTMLDivElement } {
     {
       canFocus: () => !menu.isOpen && !settings.isOpen,
       changed: () => refresh(),
-      account: (limit) => {
+      account: (limit, startupScript) => {
         if (Number.isInteger(limit) && limit >= 1 && limit <= 32) maxSessions = limit;
+        el('settings').hidden = !startupScript;
         refresh();
       },
       notice,

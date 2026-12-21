@@ -6,7 +6,8 @@ export type ConnectionState = 'connecting' | 'connected' | 'closed' | 'error';
 export interface SessionEvents {
   canFocus(): boolean;
   changed(session: TerminalSession): void;
-  account(maxPerUser: number): void;
+  /** startupScript: the server offers the startup script setting (not the store edition). */
+  account(maxPerUser: number, startupScript: boolean): void;
   notice(message: string): void;
   exited(session: TerminalSession): void;
   /** Store edition: a login token for this page, asking for the password if needed. */
@@ -155,10 +156,11 @@ export class TerminalSession {
         enabled: boolean;
         max_per_user?: number;
         login_required?: boolean;
+        startup_script?: boolean;
       };
       if (!live()) return;
       this.username = me.username;
-      this.events.account(me.max_per_user ?? 4);
+      this.events.account(me.max_per_user ?? 4, me.startup_script === true);
       if (!me.enabled) {
         this.update('closed', '尚未启用', '终端尚未启用', '请管理员在应用设置中启用终端访问。');
         return;

@@ -21,10 +21,11 @@ import (
 )
 
 // The store edition runs entirely as the unprivileged package user, so it
-// cannot change identity itself. Instead each shell is opened through the
-// system's setuid su, which checks the account password with the system's own
-// PAM configuration. The password goes to su's terminal prompt, never to an
-// argument or the environment.
+// cannot change identity itself. Instead the login goes through the system's
+// setuid su, which checks the account password with the system's own PAM
+// configuration and then starts an agent as the user (see agent.go). The
+// password goes to su's terminal prompt, never to an argument or the
+// environment, and is not kept afterwards.
 
 // ErrPasswordRejected reports that su refused the account password.
 var ErrPasswordRejected = errors.New("account password rejected")
@@ -44,34 +45,9 @@ func findSu() (string, error) {
 	return "", errors.New("su not found")
 }
 
-// StartAs opens the account's login shell through su, authenticated with
-// password, after running the startup script when it is not empty. The returned
-// session starts after su's prompt, so the user only sees their own shell.
-func StartAs(ctx context.Context, a identity.Account, size Size, password, startup string) (*Session, error) {
-	if !size.Valid() {
-		return nil, errors.New("invalid terminal size")
-	}
-	// Start in the home directory when the account can enter it; fnOS accounts
-	// can keep a passwd home that was never created.
-	script := `cd -- "$HOME" 2>/dev/null || cd /; `
-	if !hasStartup(startup) {
-		return switchUser(ctx, a, size, password, script+`exec "$SHELL" -l`)
-	}
-	return switchUser(ctx, a, size, password, script+"exec /bin/sh -c "+shellQuote(startupWrapper), startupEnv+"="+startup)
-}
-
-// VerifyPassword checks the account password the same way StartAs does,
-// without leaving a shell behind.
-func VerifyPassword(ctx context.Context, a identity.Account, password string) error {
-	s, err := switchUser(ctx, a, Size{Rows: 24, Cols: 80}, password, "exit 0")
-	if err != nil {
-		return err
-	}
-	s.Close()
-	return nil
-}
-
-func switchUser(ctx context.Context, a identity.Account, size Size, password, script string, env ...string) (*Session, error) {
+// switchUser runs script as the account through su, answering its password
+// prompt. files become descriptors 3 and up of the script.
+func switchUser(ctx context.Context, a identity.Account, size Size, password, script string, files ...*os.File) (*Session, error) {
 	if a.UID == 0 || a.Username == "" || password == "" || strings.ContainsAny(password, "\x00\r\n") {
 		return nil, ErrPasswordRejected
 	}
@@ -96,7 +72,7 @@ func switchUser(ctx context.Context, a identity.Account, size Size, password, sc
 	cmd := exec.Command(su, "--session-command", ready, "--", a.Username)
 	cmd.Dir = "/"
 	cmd.Env = []string{"TERM=xterm-256color", "COLORTERM=truecolor", "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin", "LANG=C.UTF-8"}
-	cmd.Env = append(cmd.Env, env...)
+	cmd.ExtraFiles = files
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	s, err := spawn(cmd, size, nil)
 	if err != nil {
@@ -275,4 +251,12 @@ func UseSuForTesting(path string) (restore func()) {
 	old := suPaths
 	suPaths = []string{path}
 	return func() { suPaths = old }
+}
+
+// SetAgentLingerForTesting shortens how long idle agents wait, until the
+// returned function restores it. Only tests call it.
+func SetAgentLingerForTesting(d time.Duration) (restore func()) {
+	old := agentLinger
+	agentLinger = d
+	return func() { agentLinger = old }
 }

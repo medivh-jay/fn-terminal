@@ -51,8 +51,8 @@ type Server struct {
 	Development bool
 	quota       *terminal.Quota
 	logins      *logins
-	// switchUser opens shells through su with the login's password, for a
-	// broker that runs without root.
+	// switchUser opens shells through each login's agent, for a broker that
+	// runs without root.
 	switchUser bool
 	// Startup holds each user's startup script; nil runs none.
 	Startup *startup.Store
@@ -69,11 +69,20 @@ func (s *Server) RequirePassword(verify PasswordVerifier) *Server {
 	return s
 }
 
-// SwitchUser is the store edition without root: logins are checked by su,
-// and every shell is opened through su with the login's password.
-func (s *Server) SwitchUser() *Server {
-	s.RequirePassword(terminal.VerifyPassword)
-	s.logins.keep = true
+// SwitchUser is the store edition without root: a login starts an agent as
+// the user through su (agent is the command running this program's agent
+// mode), and the login's shells are opened by that agent.
+func (s *Server) SwitchUser(agent ...string) *Server {
+	s.RequirePassword(func(ctx context.Context, a identity.Account, password string) (Handle, error) {
+		g, err := terminal.StartAgent(ctx, a, password, agent...)
+		if err != nil {
+			return nil, err
+		}
+		// Once the login's terminals are all closed, end the login itself.
+		g.OnIdle(func() { s.logins.revokeHandle(g) })
+		return g, nil
+	})
+	s.logins.perUser, s.logins.total = agentMaxPerUser, agentMaxTotal
 	s.switchUser = true
 	return s
 }
@@ -242,10 +251,10 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 		fail()
 		return
 	}
-	password := ""
+	var handle Handle
 	if s.logins != nil {
 		var ok bool
-		if password, ok = s.logins.lookup(h.Login, a.UID, true); !ok {
+		if handle, ok = s.logins.lookup(h.Login, a.UID, true); !ok {
 			writeFailure(c, Failure{Message: "请先登录", Code: wire.CodeLoginRequired})
 			return
 		}
@@ -260,15 +269,19 @@ func (s *Server) handle(parent context.Context, c *net.UnixConn) {
 	var sess *terminal.Session
 	if s.switchUser {
 		_ = c.SetDeadline(time.Now().Add(switchLimit))
-		sess, e = terminal.StartAs(parent, a, h.Size, password, script)
+		agent, _ := handle.(*terminal.Agent)
+		e = terminal.ErrAgentGone
+		if agent != nil {
+			sess, e = agent.Open(parent, h.Size, script)
+		}
 	} else {
 		sess, e = terminal.Start(a, h.Size, script)
 	}
-	if errors.Is(e, terminal.ErrPasswordRejected) {
-		// The password changed since this login; ask for it again.
+	if errors.Is(e, terminal.ErrAgentGone) {
+		// The login's agent ended (for example it was killed); log in again.
 		s.logins.revoke(h.Login)
 		slog.Warn("terminal login no longer valid", "uid", a.UID)
-		writeFailure(c, Failure{Message: "密码已失效，请重新登录", Code: wire.CodeLoginRequired})
+		writeFailure(c, Failure{Message: "登录已失效，请重新登录", Code: wire.CodeLoginRequired})
 		return
 	}
 	if e != nil {

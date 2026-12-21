@@ -2,7 +2,8 @@
 // the desktop login alone. Before the first shell the user enters their own
 // account password; the broker verifies it and returns a token that every
 // pane of this page then presents. The token lives only in this page's memory,
-// so reloading or closing the page asks again.
+// so reloading or closing the page asks again. Neither the page nor the
+// browser keeps the password.
 
 export interface LoginGate {
   /** Resolves with a login token, asking for the password when there is none. */
@@ -41,26 +42,31 @@ function askPassword(prefix: string, username: string): Promise<string> {
     const previousFocus = document.activeElement;
     const overlay = document.createElement('div');
     overlay.className = 'login-overlay';
+    // Deliberately not a login form: no <form>, no username field and no
+    // autocomplete hints, so browsers do not offer to save or fill in the
+    // password. The password is cleared from the field once it was sent.
     overlay.innerHTML = `
-      <form class="login-card" role="dialog" aria-modal="true" aria-labelledby="login-title" novalidate>
+      <div class="login-card" role="dialog" aria-modal="true" aria-labelledby="login-title" aria-describedby="login-hint">
         <span class="empty-symbol" aria-hidden="true">&gt;_</span>
         <h2 id="login-title">登录终端</h2>
-        <p class="login-hint">请输入当前账号的系统密码，验证通过后才会打开 Shell。</p>
-        <label>用户名<input name="username" autocomplete="username" readonly /></label>
-        <label>密码<input name="password" type="password" autocomplete="current-password" maxlength="511" required /></label>
+        <p id="login-hint" class="login-hint">请输入 <strong class="login-user"></strong> 的系统密码，验证通过后才会打开 Shell。</p>
+        <label>密码<input name="fnterminal-secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="511" data-1p-ignore data-lpignore="true" data-bwignore /></label>
         <p class="login-error" role="alert" aria-live="assertive"></p>
-        <button type="submit">登录</button>
-      </form>`;
-    const form = overlay.querySelector('form')!;
-    const user = form.elements.namedItem('username') as HTMLInputElement;
-    const password = form.elements.namedItem('password') as HTMLInputElement;
-    const error = form.querySelector<HTMLElement>('.login-error')!;
-    const submit = form.querySelector('button')!;
-    user.value = username;
+        <button type="button" class="login-submit">登录</button>
+      </div>`;
+    const password = overlay.querySelector('input')!;
+    const error = overlay.querySelector<HTMLElement>('.login-error')!;
+    const submit = overlay.querySelector('button')!;
+    overlay.querySelector('.login-user')!.textContent = username;
     document.body.append(overlay);
     password.focus();
     // Keyboard focus stays in the dialog: nothing behind it works before login.
     overlay.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing && event.target === password) {
+        event.preventDefault();
+        send();
+        return;
+      }
       if (event.key !== 'Tab') return;
       const order = [password, submit];
       const at = order.findIndex((element) => element === document.activeElement);
@@ -68,8 +74,7 @@ function askPassword(prefix: string, username: string): Promise<string> {
       order[(at + (event.shiftKey ? order.length - 1 : 1)) % order.length].focus();
     });
     let busy = false;
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
+    function send() {
       if (busy) return;
       if (!password.value) {
         error.textContent = '请输入密码。';
@@ -80,7 +85,9 @@ function askPassword(prefix: string, username: string): Promise<string> {
       submit.disabled = true;
       submit.textContent = '正在验证…';
       error.textContent = '';
-      void login(prefix, password.value)
+      const secret = password.value;
+      password.value = '';
+      void login(prefix, secret)
         .then((token) => {
           overlay.remove();
           if (previousFocus instanceof HTMLElement) previousFocus.focus();
@@ -88,7 +95,6 @@ function askPassword(prefix: string, username: string): Promise<string> {
         })
         .catch((e: unknown) => {
           error.textContent = e instanceof Error ? e.message : '登录失败，请重试。';
-          password.value = '';
           password.focus();
         })
         .finally(() => {
@@ -96,7 +102,8 @@ function askPassword(prefix: string, username: string): Promise<string> {
           submit.disabled = false;
           submit.textContent = '登录';
         });
-    });
+    }
+    submit.addEventListener('click', send);
   });
 }
 

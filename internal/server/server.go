@@ -138,10 +138,11 @@ func New(o Options) http.Handler {
 				Enabled       bool `json:"enabled"`
 				Development   bool `json:"development"`
 				LoginRequired bool `json:"login_required"`
+				StartupScript bool `json:"startup_script"`
 				IdleSeconds   int  `json:"idle_seconds"`
 				MaxSeconds    int  `json:"max_seconds"`
 				MaxPerUser    int  `json:"max_per_user"`
-			}{c, o.Config.Enabled, o.Development, o.RequireLogin, o.Config.IdleSeconds, o.Config.MaxSeconds, o.Config.MaxPerUser})
+			}{c, o.Config.Enabled, o.Development, o.RequireLogin, o.Startup != nil, o.Config.IdleSeconds, o.Config.MaxSeconds, o.Config.MaxPerUser})
 		case Prefix + "/ws":
 			if !o.Config.Enabled {
 				http.Error(w, "终端尚未由管理员启用", 403)

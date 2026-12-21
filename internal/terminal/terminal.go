@@ -26,7 +26,14 @@ type Session struct {
 	done    chan struct{}
 	once    sync.Once
 	pending []byte
+	// A shell opened by a login's agent (store edition) has no local process.
+	agent    *Agent
+	agentID  uint64
+	exitOnce sync.Once
 }
+
+// exit marks an agent's shell as ended.
+func (s *Session) exit() { s.exitOnce.Do(func() { close(s.done) }) }
 
 // Start opens the account's login shell, after running the startup script when
 // it is not empty.
@@ -81,6 +88,10 @@ func (s *Session) Resize(size Size) error {
 }
 func (s *Session) Close() {
 	s.once.Do(func() {
+		if s.agent != nil {
+			s.agent.closeSession(s)
+			return
+		}
 		pid := s.PID()
 		groups := sessionGroups(pid)
 		for group := range groups {

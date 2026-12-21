@@ -16,13 +16,17 @@ import (
 // The store edition must not open a shell from the gateway identity alone: the
 // account password is verified here and every new session presents the
 // resulting token. The store edition runs without root, so the password is
-// verified by the system's su, and each token keeps it in memory until the
-// token ends: su needs it again for every new shell.
+// verified by the system's su, which starts the login's agent; the password is
+// not kept, and the token holds the agent instead.
 const (
-	loginIdleTTL     = 30 * time.Minute // since the token last opened a session
-	loginMaxTTL      = 12 * time.Hour
-	loginMaxPerUser  = 16
-	loginMaxTotal    = 1024
+	loginIdleTTL    = 30 * time.Minute // since the token last opened a session
+	loginMaxTTL     = 12 * time.Hour
+	loginMaxPerUser = 16
+	loginMaxTotal   = 1024
+	// With an agent process per login, fewer logins are kept: a user who
+	// reloads the page often retires their older agents.
+	agentMaxPerUser  = 4
+	agentMaxTotal    = 64
 	loginMaxFailures = 5
 	loginLockout     = 5 * time.Minute
 	loginFailDelay   = time.Second
@@ -39,13 +43,16 @@ var (
 // PasswordVerifier reports whether password is valid for the local account.
 // It returns ErrLoginInvalid or terminal.ErrPasswordRejected for a wrong
 // password; any other error means the password could not be checked.
-type PasswordVerifier func(ctx context.Context, a identity.Account, password string) error
+// A Handle, when not nil, belongs to the login: it is retired when the token ends.
+type PasswordVerifier func(ctx context.Context, a identity.Account, password string) (Handle, error)
+
+// Handle is what a login holds, such as the store edition's agent.
+type Handle interface{ Retire() }
 
 type loginToken struct {
 	uid             uint32
 	created, usedAt time.Time
-	// password is kept only when new sessions must authenticate again.
-	password string
+	handle          Handle
 }
 
 // lockout counts recent failures; they are forgotten loginLockout after the
@@ -63,7 +70,8 @@ type logins struct {
 	tokens   map[string]loginToken
 	failures map[uint32]lockout
 	checks   chan struct{}
-	keep     bool
+	// Per-user and total token limits; an agent per token is a process.
+	perUser, total int
 }
 
 func newLogins(verify PasswordVerifier) *logins {
@@ -74,6 +82,8 @@ func newLogins(verify PasswordVerifier) *logins {
 		tokens:   make(map[string]loginToken),
 		failures: make(map[uint32]lockout),
 		checks:   make(chan struct{}, 2),
+		perUser:  loginMaxPerUser,
+		total:    loginMaxTotal,
 	}
 }
 
@@ -98,8 +108,9 @@ func (l *logins) login(ctx context.Context, a identity.Account, password string)
 	}
 	ctx, cancel := context.WithTimeout(ctx, loginCheckLimit)
 	err := ErrLoginInvalid
+	var handle Handle
 	if validPassword(password) {
-		err = l.verify(ctx, a, password)
+		handle, err = l.verify(ctx, a, password)
 	}
 	cancel()
 	<-l.checks
@@ -126,6 +137,7 @@ func (l *logins) login(ctx context.Context, a identity.Account, password string)
 	}
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
+		retire(handle)
 		return "", 0, err
 	}
 	token := base64.RawURLEncoding.EncodeToString(secret[:])
@@ -144,18 +156,27 @@ func (l *logins) login(ctx context.Context, a identity.Account, password string)
 			}
 		}
 	}
-	if count >= loginMaxPerUser {
-		delete(l.tokens, oldest)
+	if count >= l.perUser {
+		l.remove(oldest)
 	}
-	if len(l.tokens) >= loginMaxTotal {
+	if len(l.tokens) >= l.total {
+		retire(handle)
 		return "", 0, ErrLoginBusy
 	}
-	entry := loginToken{uid: uid, created: now, usedAt: now}
-	if l.keep {
-		entry.password = password
-	}
-	l.tokens[token] = entry
+	l.tokens[token] = loginToken{uid: uid, created: now, usedAt: now, handle: handle}
 	return token, 0, nil
+}
+
+func retire(h Handle) {
+	if h != nil {
+		h.Retire()
+	}
+}
+
+// remove ends a token and retires what it holds. l.mu is held.
+func (l *logins) remove(token string) {
+	retire(l.tokens[token].handle)
+	delete(l.tokens, token)
 }
 
 // valid reports whether token belongs to uid and has not expired. use marks
@@ -165,10 +186,10 @@ func (l *logins) valid(token string, uid uint32, use bool) bool {
 	return ok
 }
 
-// lookup is valid, also returning the password the token keeps.
-func (l *logins) lookup(token string, uid uint32, use bool) (string, bool) {
+// lookup is valid, also returning what the token holds.
+func (l *logins) lookup(token string, uid uint32, use bool) (Handle, bool) {
 	if len(token) != 43 {
-		return "", false
+		return nil, false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -177,29 +198,42 @@ func (l *logins) lookup(token string, uid uint32, use bool) (string, bool) {
 	for t, v := range l.tokens {
 		if subtle.ConstantTimeCompare([]byte(t), []byte(token)) == 1 {
 			if v.uid != uid {
-				return "", false
+				return nil, false
 			}
 			if use {
 				v.usedAt = now
 				l.tokens[t] = v
 			}
-			return v.password, true
+			return v.handle, true
 		}
 	}
-	return "", false
+	return nil, false
 }
 
-// revoke ends a token, after su refused the password it keeps.
+// revoke ends a token whose agent is gone.
 func (l *logins) revoke(token string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.tokens, token)
+	if _, ok := l.tokens[token]; ok {
+		l.remove(token)
+	}
+}
+
+// revokeHandle ends the token holding h, such as an agent left without terminals.
+func (l *logins) revokeHandle(h Handle) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for t, v := range l.tokens {
+		if v.handle == h {
+			l.remove(t)
+		}
+	}
 }
 
 func (l *logins) prune(now time.Time) {
 	for t, v := range l.tokens {
 		if now.Sub(v.usedAt) >= loginIdleTTL || now.Sub(v.created) >= loginMaxTTL {
-			delete(l.tokens, t)
+			l.remove(t)
 		}
 	}
 	for uid, f := range l.failures {

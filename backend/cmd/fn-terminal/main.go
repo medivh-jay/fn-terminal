@@ -37,11 +37,13 @@ var edition = ""
 
 func storeEdition() bool { return edition == "store" }
 
-// withBroker routes the startup script setting, and the store edition's
-// password login, to the broker.
+// withBroker routes the startup script setting, or the store edition's
+// password login, to the broker. The store edition has no startup script.
 func withBroker(o server.Options, path string) server.Options {
-	o.Startup = func(ctx context.Context, c identity.Claims, login string, script *string) (any, error) {
-		return broker.Startup(ctx, path, c, login, script)
+	if !storeEdition() {
+		o.Startup = func(ctx context.Context, c identity.Claims, login string, script *string) (any, error) {
+			return broker.Startup(ctx, path, c, login, script)
+		}
 	}
 	if !storeEdition() {
 		return o
@@ -91,6 +93,12 @@ func run(args []string) error {
 		return web(ctx, args[1:])
 	case "serve":
 		return serve(ctx, args[1:])
+	case "agent":
+		// Started through su by serve, as the user who logged in.
+		if !storeEdition() {
+			return errors.New("the agent belongs to the store edition")
+		}
+		return terminal.RunAgent()
 	case "configure":
 		return configure(args[1:])
 	default:
@@ -139,14 +147,16 @@ func development(ctx context.Context, args []string) error {
 	defer cancel()
 	b := broker.New(c, account.UID)
 	b.Development = true
-	b.Startup = startup.NewStore(filepath.Join(dir, "startup"))
+	if !storeEdition() {
+		b.Startup = startup.NewStore(filepath.Join(dir, "startup"))
+	}
 	if storeEdition() {
 		want := *devPassword
-		b.RequirePassword(func(_ context.Context, _ identity.Account, password string) error {
+		b.RequirePassword(func(_ context.Context, _ identity.Account, password string) (broker.Handle, error) {
 			if want == "" || subtle.ConstantTimeCompare([]byte(password), []byte(want)) != 1 {
-				return broker.ErrLoginInvalid
+				return nil, broker.ErrLoginInvalid
 			}
-			return nil
+			return nil, nil
 		})
 	}
 	done := make(chan error, 1)
@@ -497,8 +507,11 @@ func serve(ctx context.Context, args []string) error {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	brokerDone := make(chan error, 1)
-	brokerServer := broker.New(c, uid).SwitchUser()
-	brokerServer.Startup = startupStore(resolved)
+	exe, e := os.Executable()
+	if e != nil {
+		return e
+	}
+	brokerServer := broker.New(c, uid).SwitchUser(exe, "agent")
 	go func() { brokerDone <- brokerServer.Serve(child, b) }()
 	slog.Info("store terminal started", "uid", uid, "version", version)
 	e = serveHTTP(child, g, withBroker(server.Options{Config: c, AppUID: uid, Connect: connector(path)}, path))
