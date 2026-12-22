@@ -130,7 +130,7 @@ Go 源码不会随生命周期 cmd 打入安装包。编译后二进制及配置
 
 统一网关路径不能直接用包名。包名 `com.medivh.terminal` 含点号，而应用中心（fnOS 1.2.1202 的 `trim_app_center`）只接受以 `/app/` 加“把包名中所有 `.` 换成 `-`”开头的 `gatewayPrefix`，即 `/app/com-medivh-terminal`；否则只在 `/var/log/trim_app_center/info.log` 记一条 `has socket prefix ... but it is not valid`，不注册路由，网关对该路径返回 `Not Found`。[app/ui/config](../app/ui/config)、服务端 `Prefix`、前端与 Vite 配置须使用同一路径，打包检查会按此规则校验。
 
-当前版本 `0.1.22`，产物为 `build/com.medivh.terminal-0.1.22-amd64.fpk`。构建脚本从静态 manifest 读取版本并写入 Go 二进制，打包文件名也读取该文件；后续发版不需要改脚本中的版本常量。`maintainer` / `distributor` 为 `medivh-jay`，开发者与发布者链接均指向 [项目仓库](https://github.com/medivh-jay/fn-terminal)。最低版本仍应按实际兼容性填写，未声明不表示兼容所有 fnOS。
+当前版本 `0.1.22`，产物为 `build/com.medivh.terminal-0.1.22-amd64.fpk`。构建脚本从静态 manifest 读取版本并写入 Go 二进制，打包文件名也读取该文件；后续发版不需要改脚本中的版本常量。`maintainer` / `distributor` 为 `medivh-jay`，开发者与发布者链接均指向 [项目仓库](https://github.com/medivh-jay/fn-terminal)。应用只能经统一网关访问，两份 manifest 都声明 `os_min_version=1.1.3100`（支持统一网关的最低 fnOS 版本，应用商店审核要求）；`scripts/manifest.py` 会拒绝缺少该字段或低于此版本的 manifest。
 
 脚本会创建独立的 `build/fpk-amd64.*/` 打包目录，检查 ELF 架构、向导、生命周期、图标和默认禁用状态，再调用官方 fnpack。非 root 构建使用 util-linux 的 `unshare --user --map-root-user`，仅在新用户命名空间内把构建者映射为 root，以生成正确的 root 归属元数据；不需要构建机 sudo 权限。最终检查覆盖外层与 app.tgz 内层 UID/GID、生命周期权限和官方 payload checksum，避免把构建机的 UID 1000 带进特权安装包。
 

@@ -4,6 +4,8 @@ import pathlib
 import re
 import sys
 
+GATEWAY_MIN_VERSION = (1, 1, 3100)
+
 
 def read_manifest(path):
     return parse_manifest(pathlib.Path(path).read_text(encoding="utf-8"))
@@ -37,6 +39,13 @@ def parse_manifest(text):
         raise ValueError("Invalid manifest version")
     if values["platform"] not in ("x86", "arm"):
         raise ValueError("Terminal packages require a specific x86 or arm platform")
+    # The app is reached only through the unified gateway, which fnOS supports
+    # from 1.1.3100; the store rejects packages that do not declare it.
+    minimum = values.get("os_min_version", "")
+    if not re.fullmatch(r"\d+(?:\.\d+){1,3}", minimum) or tuple(
+        map(int, minimum.split("."))
+    ) < GATEWAY_MIN_VERSION:
+        raise ValueError("os_min_version must be at least 1.1.3100 (unified gateway)")
     return values
 
 

@@ -30,6 +30,19 @@ class RepositoryTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("differ", result.stderr)
 
+    def test_manifest_requires_the_unified_gateway_fnos_version(self):
+        text = (ROOT / "manifest").read_text()
+        self.assertIn("\nos_min_version=1.1.3100\n", text)
+        command = lambda root: ["python3", str(ROOT / "scripts/manifest.py"), str(root), "amd64", "version"]
+        for minimum, ok in (("1.1.3100", True), ("1.2.0401", True), ("1.1.3099", False), ("1.0", False), ("", False)):
+            with self.subTest(minimum=minimum), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "manifest").write_text(
+                    text.replace("os_min_version=1.1.3100\n", f"os_min_version={minimum}\n" if minimum else "")
+                )
+                result = subprocess.run(command(root), capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
     def test_staging_preserves_root_manifest_without_generating_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -56,7 +69,7 @@ class RepositoryTests(unittest.TestCase):
             manifest = (
                 "# Maintained by hand; preserve this comment and field order.\n"
                 "appname=com.medivh.terminal\nversion=6.7.8\ndisplay_name=终端\n"
-                "desc=Fixture terminal\nsource=thirdparty\nplatform=x86\n"
+                "desc=Fixture terminal\nsource=thirdparty\nplatform=x86\nos_min_version=1.1.3100\n"
                 "maintainer=Fixture Maintainer\ndistributor=Fixture Maintainer\n"
                 "desktop_uidir=ui\ndesktop_applaunchname=com.medivh.terminal.main\n"
                 "ctl_stop=true\ncheckport=false\nmicro_app=true\n"

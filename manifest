@@ -4,6 +4,7 @@ display_name=终端
 desc=以当前 NAS 本地用户身份打开交互式终端。首次使用需管理员启用。
 source=thirdparty
 platform=x86
+os_min_version=1.1.3100
 maintainer=medivh-jay
 maintainer_url=https://github.com/medivh-jay/fn-terminal
 distributor=medivh-jay

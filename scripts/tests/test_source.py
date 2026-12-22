@@ -16,7 +16,7 @@ VERSION = (ROOT / "manifest").read_text().split("version=", 1)[1].splitlines()[0
 class SourceTests(unittest.TestCase):
     def package(self, root, platform, version=VERSION):
         data = (
-            f"appname=com.medivh.terminal\nversion={version}\nplatform={platform}\n"
+            f"appname=com.medivh.terminal\nversion={version}\nplatform={platform}\nos_min_version=1.1.3100\n"
             "display_name=终端\ndesc=Terminal\nmaintainer=FN Terminal\ndistributor=FN Terminal\n"
         ).encode()
         path = root / f"com.medivh.terminal-{version}-{platform}.fpk"
